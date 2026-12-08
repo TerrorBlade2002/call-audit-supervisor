@@ -16,10 +16,17 @@ RUN pip install --no-cache-dir -e .
 # networks that block the Debian mirrors) — PDF endpoints then return a graceful 503 and
 # the HTML report artifact remains the download fallback. apt goes over HTTPS because
 # some networks 403/reset plain-HTTP deb.debian.org.
+#
+# libatomic1 goes in first: Playwright's bundled Node cannot start without it (the slim
+# image no longer ships it), and `playwright install --with-deps` is itself run by that
+# Node, so --with-deps cannot install it.
 ARG INSTALL_CHROMIUM=1
 RUN if [ "$INSTALL_CHROMIUM" = "1" ]; then \
       sed -i 's|http://|https://|g' /etc/apt/sources.list.d/debian.sources \
-      && python -m playwright install --with-deps chromium; \
+      && apt-get update \
+      && apt-get install -y --no-install-recommends libatomic1 \
+      && python -m playwright install --with-deps chromium \
+      && rm -rf /var/lib/apt/lists/*; \
     else echo "skipping Chromium install (INSTALL_CHROMIUM=0)"; fi
 
 # Release runs migrations, then serves. (Railway "release command" can also run migrations.)
