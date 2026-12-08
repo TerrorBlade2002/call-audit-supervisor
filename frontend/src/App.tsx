@@ -2,10 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { AgentsPane } from "./components/AgentsPane";
+import { AuditView } from "./components/AuditView";
 import { BatchSummary } from "./components/BatchSummary";
 import { CallsPane } from "./components/CallsPane";
 import { ChecklistBuilder } from "./components/ChecklistBuilder";
+import { Dashboard } from "./components/Dashboard";
 import { FoldersGrid } from "./components/FoldersGrid";
+import { HeaderMenu } from "./components/HeaderMenu";
+import { InsightsPanel } from "./components/InsightsPanel";
 import { Login } from "./components/Login";
 import { PortfoliosPane } from "./components/PortfoliosPane";
 import { ServiceDown } from "./components/ServiceDown";
@@ -16,12 +20,14 @@ import { KbPanel } from "./components/KbPanel";
 import { LifecyclePanel } from "./components/LifecyclePanel";
 import { ObjectionsPanel } from "./components/ObjectionsPanel";
 import { PromptBuilder } from "./components/PromptBuilder";
+import { ScorecardBuilder } from "./components/ScorecardBuilder";
 import { TranscriptsPanel } from "./components/TranscriptsPanel";
 import { UsersPanel } from "./components/UsersPanel";
 import { Toaster } from "./components/Toaster";
 import { api } from "./lib/api";
 import { useAuth } from "./lib/auth";
 import { useNav } from "./lib/nav";
+import { useQaView } from "./lib/qaView";
 import { useCaps, useRoles } from "./lib/roles";
 import { APP_BACKDROP } from "./lib/theme";
 
@@ -60,6 +66,11 @@ export function App() {
   const folderName = useNav((s) => s.folderName);
   const setPortfolioName = useNav((s) => s.setPortfolioName);
   const setFolderName = useNav((s) => s.setFolderName);
+  const resetQaView = useQaView((s) => s.reset);
+  // Where "back" should return to from a call's audit / detailed report. The views are
+  // mutually exclusive URL params, so the origin has to be remembered separately.
+  const [auditFrom, setAuditFrom] = useState<"dashboard" | "calls" | "insights">("dashboard");
+  const [reportFromAudit, setReportFromAudit] = useState<string | null>(null);
 
   // Readiness poll — if the API/DB is unreachable, show a graceful "service down" page rather
   // than letting panes render misleading empty states (e.g. "no portfolios"). Auto-recovers.
@@ -103,6 +114,7 @@ export function App() {
     setPortfolioName(null);
     setFolderName(null);
     resetRoles();
+    resetQaView();
     logout();
   };
 
@@ -121,11 +133,15 @@ export function App() {
   const summary = params.get("summary");
   const lifecycle = params.get("lifecycle");
   const users = params.get("users");
+  const dashboard = params.get("dashboard");
+  const insights = params.get("insights");
+  const auditCall = params.get("audit");
+  const scorecard = params.get("scorecard");
 
   // Selection lives in the URL (§11), so panes deep-link and the back button works.
   const VIEWS = [
     "report", "checklist", "kb", "activity", "objections", "transcripts", "prompts", "summary",
-    "lifecycle", "users",
+    "lifecycle", "users", "dashboard", "insights", "audit", "scorecard",
   ] as const;
   const select = (next: {
     pid?: string;
@@ -140,6 +156,10 @@ export function App() {
     summary?: string;
     lifecycle?: string;
     users?: string;
+    dashboard?: string;
+    insights?: string;
+    audit?: string;
+    scorecard?: string;
   }) => {
     const p = new URLSearchParams(params);
     if ("pid" in next) {
@@ -172,8 +192,15 @@ export function App() {
   // portfolio → folders → calls drill-down (which gets the breadcrumb).
   const inPanel =
     !!activity || !!lifecycle || !!promptsView || !!objections || !!transcripts || !!kb ||
-    !!checklist || !!reportId || !!summary || !!users;
+    !!checklist || !!reportId || !!summary || !!users || !!auditCall || !!scorecard;
   const showCrumb = !inPanel && !!pid;
+  // The process-level tabs. Dashboard and Insights are supervisor tools (agents only see
+  // the reports of calls they can open).
+  const tab = dashboard ? "dashboard" : insights ? "insights" : "folders";
+  const openAudit = (callId: string, from: "dashboard" | "calls" | "insights") => {
+    setAuditFrom(from);
+    select({ audit: callId });
+  };
 
   const expanded = pinned || hovered;
   const collapsedSidebar = !expanded;
@@ -193,14 +220,65 @@ export function App() {
         />
       );
     if (objections && pid)
-      return <ObjectionsPanel portfolioId={pid} onClose={() => select({ objections: undefined })} />;
+      return (
+        <ObjectionsPanel
+          portfolioId={pid}
+          onClose={() => select({ objections: undefined })}
+          onOpenAudit={(id) => openAudit(id, "dashboard")}
+        />
+      );
     if (transcripts && pid)
       return <TranscriptsPanel portfolioId={pid} onClose={() => select({ transcripts: undefined })} />;
     if (kb && pid) return <KbPanel portfolioId={pid} onClose={() => select({ kb: undefined })} />;
     if (checklist && pid)
       return <ChecklistBuilder portfolioId={pid} onClose={() => select({ checklist: undefined })} />;
+    if (scorecard && pid)
+      return <ScorecardBuilder portfolioId={pid} onClose={() => select({ scorecard: undefined })} />;
+    if (auditCall && pid)
+      return (
+        <AuditView
+          portfolioId={pid}
+          callId={auditCall}
+          onBack={() =>
+            auditFrom === "calls" && aid
+              ? select({ audit: undefined })
+              : select(auditFrom === "insights" ? { insights: "1" } : { dashboard: "1" })
+          }
+          onOpenReport={(id) => {
+            setReportFromAudit(auditCall);
+            select({ report: id });
+          }}
+          canViewTranscript={!caps.isAgent}
+        />
+      );
     if (reportId)
-      return <ReportView reportId={reportId} onBack={() => select({ report: undefined })} />;
+      return (
+        <ReportView
+          reportId={reportId}
+          onBack={() => {
+            // Opened from a call's short audit → go back to that audit, not to the folder.
+            const back = reportFromAudit;
+            setReportFromAudit(null);
+            back && pid ? select({ audit: back }) : select({ report: undefined });
+          }}
+        />
+      );
+    if (dashboard && pid)
+      return (
+        <Dashboard
+          portfolioId={pid}
+          onOpenAudit={(id) => openAudit(id, "dashboard")}
+          onOpenBuilder={() => select({ scorecard: "1" })}
+        />
+      );
+    if (insights && pid)
+      return (
+        <InsightsPanel
+          portfolioId={pid}
+          onOpenBuilder={() => select({ scorecard: "1" })}
+          onOpenAudit={(id) => openAudit(id, "insights")}
+        />
+      );
     if (summary && pid)
       return (
         <BatchSummary
@@ -226,7 +304,11 @@ export function App() {
         portfolioId={pid}
         agentId={aid}
         agentName={folderName}
-        onOpenReport={(id) => select({ report: id })}
+        onOpenReport={(id) => {
+          setReportFromAudit(null);
+          select({ report: id });
+        }}
+        onOpenAudit={(id) => openAudit(id, "calls")}
         onOpenSummary={(bid) => select({ summary: bid })}
       />
     );
@@ -254,41 +336,50 @@ export function App() {
               >
                 Transcripts
               </button>
-              <button
-                className="rounded-lg border border-white/50 bg-white/40 px-2.5 py-1 hover:bg-white/70"
-                onClick={() => select({ kb: "1" })}
-              >
-                Knowledge base
-              </button>
-              <button
-                className="rounded-lg border border-white/50 bg-white/40 px-2.5 py-1 hover:bg-white/70"
-                onClick={() => select({ checklist: "1" })}
-              >
-                Checklist builder
-              </button>
+              {/* The three things a supervisor sets up for a process, under one button. */}
+              <HeaderMenu
+                label="Setup"
+                items={[
+                  {
+                    label: "QA scorecard",
+                    hint: "Short weighted scorecard behind the QA score",
+                    onClick: () => select({ scorecard: "1" }),
+                  },
+                  {
+                    label: "Checklist builder",
+                    hint: "Detailed audit checklist for the full report",
+                    onClick: () => select({ checklist: "1" }),
+                  },
+                  {
+                    label: "Knowledge base",
+                    hint: "Client scripts and documents the AI reads",
+                    onClick: () => select({ kb: "1" }),
+                  },
+                ]}
+              />
             </>
           )}
           {(isOrgAdmin || caps.isSuperAdmin) && (
-            <>
-              <button
-                className="rounded-lg border border-white/50 bg-white/40 px-2.5 py-1 hover:bg-white/70"
-                onClick={() => select({ prompts: "1" })}
-              >
-                Agent Studio
-              </button>
-              <button
-                className="rounded-lg border border-white/50 bg-white/40 px-2.5 py-1 hover:bg-white/70"
-                onClick={() => select({ lifecycle: "1" })}
-              >
-                Lifecycle
-              </button>
-              <button
-                className="rounded-lg border border-white/50 bg-white/40 px-2.5 py-1 hover:bg-white/70"
-                onClick={() => select({ activity: "1" })}
-              >
-                Activity
-              </button>
-            </>
+            <HeaderMenu
+              label="Admin"
+              items={[
+                {
+                  label: "Agent Studio",
+                  hint: "AI prompts, report templates, output schemas",
+                  onClick: () => select({ prompts: "1" }),
+                },
+                {
+                  label: "Lifecycle",
+                  hint: "Processing status and errors per call",
+                  onClick: () => select({ lifecycle: "1" }),
+                },
+                {
+                  label: "Activity",
+                  hint: "Who did what, and when",
+                  onClick: () => select({ activity: "1" }),
+                },
+              ]}
+            />
           )}
           <span className="font-medium">{email}</span>
           <button
@@ -358,6 +449,28 @@ export function App() {
                     {folderName || "Folder"}
                   </span>
                 </>
+              )}
+              {caps.canManage && (
+                <div className="ml-auto inline-flex overflow-hidden rounded-lg border border-gray-300 bg-white/70">
+                  {(
+                    [
+                      ["folders", "Calls", () => select({ dashboard: undefined, insights: undefined })],
+                      ["dashboard", "Dashboard", () => select({ aid: undefined, dashboard: "1" })],
+                      ["insights", "Insights", () => select({ aid: undefined, insights: "1" })],
+                    ] as [string, string, () => void][]
+                  ).map(([key, label, go]) => (
+                    <button
+                      key={key}
+                      onClick={go}
+                      aria-current={tab === key ? "page" : undefined}
+                      className={`px-3 py-1 text-sm font-medium transition ${
+                        tab === key ? "bg-[#8c3a55] text-white" : "text-gray-600 hover:bg-gray-100"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               )}
             </nav>
           )}

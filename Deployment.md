@@ -808,5 +808,6 @@ animating. If that fails, use its **Troubleshoot → Restart** option.
 | `README.md` | Architecture and how the AI pipeline is designed |
 | `docs/DEPLOY.md` | The condensed deployment reference |
 | `docs/RATE_LIMITS_AND_COST.md` | Every rate limit and cost lever, with reasoning |
+| `docs/QA_SCORECARD.md` | QA scorecard, short audit, dashboard and insights: how scoring works and how to use it |
 | `.env.example` | Every setting the app understands |
 | `.github/workflows/ci.yml` | Exactly what the automated tests run |

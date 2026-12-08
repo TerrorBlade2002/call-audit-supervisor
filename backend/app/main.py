@@ -14,10 +14,12 @@ from sqlalchemy import text
 
 from app.api.admin import router as admin_router
 from app.api.agents import router as agents_router
+from app.api.audits import router as audits_router
 from app.api.auth import router as auth_router
 from app.api.calls import router as calls_router
 from app.api.checklists import router as checklists_router
 from app.api.events import router as events_router
+from app.api.insights import router as insights_router
 from app.api.kb import router as kb_router
 from app.api.objections import router as objections_router
 from app.api.output_schemas import router as output_schemas_router
@@ -25,6 +27,7 @@ from app.api.portfolios import router as portfolios_router
 from app.api.prompts import router as prompts_router
 from app.api.report_templates import router as report_templates_router
 from app.api.reports import router as reports_router
+from app.api.scorecards import router as scorecards_router
 from app.api.summaries import router as summaries_router
 from app.api.transcripts import router as transcripts_router
 from app.api.uploads import router as uploads_router
@@ -69,6 +72,9 @@ app.include_router(events_router)
 app.include_router(webhooks_router)
 app.include_router(kb_router)
 app.include_router(checklists_router)
+app.include_router(scorecards_router)
+app.include_router(audits_router)
+app.include_router(insights_router)
 app.include_router(objections_router)
 app.include_router(transcripts_router)
 app.include_router(prompts_router)

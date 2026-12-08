@@ -19,17 +19,22 @@ from app.judge.prompts import (
     MERGED_AGENT_PROMPT,
     REWRITER_AGENT_PROMPT,
 )
+from app.judge.quick_audit import QUICK_AUDIT_PROMPT
 from app.judge.scope import resolve_scoped
 from app.models import AgentPrompt
+from app.scorecards.insights import INSIGHTS_PROMPT
 
 # The editable agents. "merged" is the combined feedback+checklist agent used by the FULL option.
-AGENTS = ("feedback", "checklist", "ideal", "merged")
+# "qa_audit" scores a call against the QA scorecard; "insights" answers the Ask AI box.
+AGENTS = ("feedback", "checklist", "ideal", "merged", "qa_audit", "insights")
 
 DEFAULT_BODY: dict[str, str] = {
     "feedback": FEEDBACK_AGENT_PROMPT,
     "checklist": CHECKLIST_AGENT_PROMPT,
     "ideal": REWRITER_AGENT_PROMPT,
     "merged": MERGED_AGENT_PROMPT,
+    "qa_audit": QUICK_AUDIT_PROMPT,
+    "insights": INSIGHTS_PROMPT,
 }
 
 

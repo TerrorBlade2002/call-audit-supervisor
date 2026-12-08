@@ -23,6 +23,7 @@ from app.reports.service import (
     set_agent_name,
     set_user_note,
 )
+from app.retention import MEDIA_PURGED_DETAIL
 from app.schemas import AgentNameUpdate, DownloadUrlOut, NoteUpdate, ReportOut
 from app.storage import StorageService, build_storage
 
@@ -165,6 +166,8 @@ async def download_report_transcript(
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="report not found")
     call = await session.get(Call, report.call_id)
+    if call is not None and call.media_purged_at is not None:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail=MEDIA_PURGED_DETAIL)
     if call is None or call.r2_transcript_uri is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no transcript")
     transcript = await _storage.get_transcript(call.id)

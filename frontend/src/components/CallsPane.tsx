@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type Call } from "../lib/api";
 import { useCaps } from "../lib/roles";
 import { useToasts } from "../lib/toast";
+import { HrdChip, Pill } from "./qa/shared";
 import { IconStop, IconTrash, Pager, Spinner } from "./ui";
 import { UploadDialog } from "./UploadDialog";
 
@@ -13,6 +14,7 @@ const STATUS_STYLE: Record<string, string> = {
   PENDING_TRANSCRIPTION: "bg-amber-100 text-amber-700",
   AWAITING_TRANSCRIPT: "bg-amber-100 text-amber-700",
   PENDING_JUDGE: "bg-blue-100 text-blue-700",
+  PENDING_AUDIT: "bg-violet-100 text-violet-700",
   DONE: "bg-green-100 text-green-700",
   FAILED: "bg-red-100 text-red-700",
 };
@@ -22,6 +24,7 @@ const OPTION_LABEL: Record<string, string> = {
   FEEDBACK_IDEAL: "Feedback + ideal",
   CHECKLIST_ONLY: "Checklist only",
   RAW_ONLY: "Raw only",
+  QUICK_AUDIT: "Quick QA audit",
 };
 const producesChecklist = (o: string | null) => o === "FULL" || o === "CHECKLIST_ONLY";
 
@@ -35,12 +38,14 @@ export function CallsPane({
   agentId,
   agentName,
   onOpenReport,
+  onOpenAudit,
   onOpenSummary,
 }: {
   portfolioId: string | null;
   agentId: string | null;
   agentName?: string | null;
   onOpenReport: (reportId: string) => void;
+  onOpenAudit: (callId: string) => void;
   onOpenSummary: (batchId: string) => void;
 }) {
   const qc = useQueryClient();
@@ -170,7 +175,7 @@ export function CallsPane({
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  {caps.canManage && allDone && (
+                  {caps.canManage && allDone && opt !== "QUICK_AUDIT" && (
                     <button
                       title="At-a-glance batch summary (checklist triage + feedback download)"
                       onClick={() => onOpenSummary(g.id)}
@@ -233,7 +238,7 @@ export function CallsPane({
                               STATUS_STYLE[c.status ?? ""] ?? "bg-gray-100 text-gray-600"
                             }`}
                           >
-                            {c.status ?? "—"}
+                            {c.status === "PENDING_AUDIT" ? "QA RE-AUDIT" : c.status ?? "—"}
                           </span>
                         </div>
                         {c.status === "FAILED" && c.last_error && (
@@ -250,14 +255,43 @@ export function CallsPane({
                         )}
                       </td>
                       <td className="px-4 py-2">
-                        <div className="flex items-center justify-end gap-3">
+                        {/* The QA score is the first thing to read on a row; click it for
+                            the short audit behind it. */}
+                        {c.has_audit && (
                           <button
-                            disabled={!c.report_id}
-                            onClick={() => c.report_id && onOpenReport(c.report_id)}
-                            className="font-medium text-[#c0567f] hover:underline disabled:text-gray-300"
+                            onClick={() => onOpenAudit(c.id)}
+                            title="Open the short QA audit for this call"
+                            className="inline-flex items-center gap-1.5 rounded-full transition hover:brightness-95"
                           >
-                            Open report
+                            <Pill tone={c.audit_passed == null ? "muted" : c.audit_passed ? "good" : "bad"}>
+                              {c.audit_score == null ? "Not scored" : `QA ${Math.round(c.audit_score)}%`}
+                            </Pill>
+                            {(c.audit_hrd_failed ?? 0) > 0 && (
+                              <HrdChip failed={c.audit_hrd_failed ?? 0} total={c.audit_hrd_total ?? 0} />
+                            )}
                           </button>
+                        )}
+                      </td>
+                      <td className="px-4 py-2">
+                        <div className="flex items-center justify-end gap-3">
+                          {c.has_audit && (
+                            <button
+                              onClick={() => onOpenAudit(c.id)}
+                              className="font-medium text-[#c0567f] hover:underline"
+                            >
+                              QA audit
+                            </button>
+                          )}
+                          {/* A Quick QA audit call has no detailed report to open. */}
+                          {!(c.option === "QUICK_AUDIT" && !c.report_id) && (
+                            <button
+                              disabled={!c.report_id}
+                              onClick={() => c.report_id && onOpenReport(c.report_id)}
+                              className="font-medium text-[#c0567f] hover:underline disabled:text-gray-300"
+                            >
+                              Open report
+                            </button>
+                          )}
                           {caps.canManage &&
                             (isTerminal(c.status) ? (
                               <button

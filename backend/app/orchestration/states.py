@@ -3,6 +3,7 @@
 ```
 PENDING_TRANSCRIPTION --submit--> AWAITING_TRANSCRIPT --webhook/reconciler--> PENDING_JUDGE
 PENDING_JUDGE --report--> DONE
+DONE --scorecard re-applied (API)--> PENDING_AUDIT --audit stored--> DONE
 (PENDING_TRANSCRIPTION | PENDING_JUDGE) --attempts exhausted--> FAILED
 ```
 
@@ -17,7 +18,7 @@ from app.models import JobState
 
 # Claimed and worked by the durable loop.
 CLAIMABLE: frozenset[JobState] = frozenset(
-    {JobState.PENDING_TRANSCRIPTION, JobState.PENDING_JUDGE}
+    {JobState.PENDING_TRANSCRIPTION, JobState.PENDING_JUDGE, JobState.PENDING_AUDIT}
 )
 # Advanced only by webhook/reconciler, never the loop.
 PARKED: frozenset[JobState] = frozenset({JobState.AWAITING_TRANSCRIPT})
@@ -31,6 +32,9 @@ _ALLOWED: dict[JobState, frozenset[JobState]] = {
     ),
     JobState.AWAITING_TRANSCRIPT: frozenset({JobState.PENDING_JUDGE, JobState.FAILED}),
     JobState.PENDING_JUDGE: frozenset({JobState.DONE, JobState.FAILED}),
+    # A re-audit can only end back at DONE: the call's reports already exist, so a
+    # re-audit that cannot finish must never turn the call into a failed one.
+    JobState.PENDING_AUDIT: frozenset({JobState.DONE}),
 }
 
 

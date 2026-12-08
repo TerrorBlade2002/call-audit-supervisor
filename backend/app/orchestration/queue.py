@@ -168,6 +168,40 @@ async def schedule_retry(
     )
 
 
+async def request_audit(session: AsyncSession, call_ids: list[uuid.UUID]) -> int:
+    """DONE → PENDING_AUDIT: run the QA audit again on what is already stored.
+
+    Only finished calls move; anything still in flight is left alone. Returns how many
+    calls were queued."""
+    if not call_ids:
+        return 0
+    rows = (
+        await session.execute(
+            text(
+                "UPDATE jobs SET state = :audit, attempts = 0, next_attempt_at = now(), "
+                "last_error = NULL, locked_by = NULL, locked_until = NULL, "
+                "updated_at = now() WHERE call_id = ANY(:ids) AND state = :done "
+                "RETURNING id"
+            ),
+            {
+                "audit": JobState.PENDING_AUDIT.value,
+                "done": JobState.DONE.value,
+                "ids": call_ids,
+            },
+        )
+    ).all()
+    return len(rows)
+
+
+async def restore_done(session: AsyncSession, job_id: uuid.UUID, *, note: str) -> None:
+    """A re-audit gave up: the call goes back to DONE with the reason kept. Its reports
+    and its previous audit were never touched."""
+    await _set(
+        session, job_id, "state = :state, last_error = :err",
+        {"state": JobState.DONE.value, "err": note},
+    )
+
+
 async def dead_letter(
     session: AsyncSession, job_id: uuid.UUID, *, attempts: int, last_error: str
 ) -> None:

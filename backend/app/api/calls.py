@@ -21,7 +21,7 @@ from app.authz import AuthContext, authorize
 from app.config import settings
 from app.db import get_session
 from app.judge.options import ProcessingOption
-from app.models import Agent, Call, Job, JobState, Report
+from app.models import Agent, Call, CallAudit, Job, JobState, Report
 from app.notifier import PgNotifier
 from app.orchestration import queue
 from app.pagination import Page, set_page_headers
@@ -230,9 +230,13 @@ async def list_calls(
     )
     rows = (
         await session.execute(
-            select(Call, Job.state, Job.last_error, Report.id, Report.created_at, Job.updated_at)
+            select(
+                Call, Job.state, Job.last_error, Report.id, Report.created_at, Job.updated_at,
+                CallAudit,
+            )
             .join(Job, Job.call_id == Call.id, isouter=True)
             .join(Report, Report.call_id == Call.id, isouter=True)
+            .join(CallAudit, CallAudit.call_id == Call.id, isouter=True)
             .where(Call.agent_id == aid, Call.portfolio_id == pid)
             .order_by(Call.created_at.desc())
             .limit(page.limit)
@@ -282,9 +286,13 @@ async def delete_call(
 async def _load_calls(session: AsyncSession, ids: list[uuid.UUID]) -> list[CallOut]:
     rows = (
         await session.execute(
-            select(Call, Job.state, Job.last_error, Report.id, Report.created_at, Job.updated_at)
+            select(
+                Call, Job.state, Job.last_error, Report.id, Report.created_at, Job.updated_at,
+                CallAudit,
+            )
             .join(Job, Job.call_id == Call.id, isouter=True)
             .join(Report, Report.call_id == Call.id, isouter=True)
+            .join(CallAudit, CallAudit.call_id == Call.id, isouter=True)
             .where(Call.id.in_(ids))
             .order_by(Call.created_at)
         )
@@ -310,10 +318,19 @@ def _to_call_out(
     report_id: uuid.UUID | None,
     report_at: datetime | None = None,
     job_updated_at: datetime | None = None,
+    audit: CallAudit | None = None,
 ) -> CallOut:
-    # "Completed" time: when the report landed (DONE), or when the job last changed if FAILED.
-    completed_at = report_at if report_at is not None else (
-        job_updated_at if state == "FAILED" else None
+    # "Completed" time: when the report landed (DONE) — or the short audit, for a call that
+    # has no detailed report — or when the job last changed if FAILED.
+    completed_at = report_at
+    if completed_at is None and audit is not None:
+        completed_at = audit.created_at
+    if completed_at is None and state == "FAILED":
+        completed_at = job_updated_at
+    audit_passed = (
+        None
+        if audit is None or audit.score_pct is None
+        else audit.score_pct >= audit.pass_threshold
     )
     return CallOut(
         id=call.id,
@@ -327,4 +344,10 @@ def _to_call_out(
         option=call.option,
         created_at=call.created_at,
         completed_at=completed_at,
+        has_audit=audit is not None,
+        audit_score=audit.score_pct if audit is not None else None,
+        audit_passed=audit_passed,
+        audit_hrd_failed=audit.hrd_failed if audit is not None else None,
+        audit_hrd_total=audit.hrd_total if audit is not None else None,
+        media_purged=call.media_purged_at is not None,
     )

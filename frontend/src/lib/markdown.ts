@@ -23,17 +23,23 @@ export function renderMarkdown(md: string): string {
   for (const raw of md.split("\n")) {
     const line = raw.trimEnd();
     const h = line.match(/^(#{1,6})\s+(.*)$/);
-    const li = line.match(/^\s*[-*]\s+(.*)$/);
-    if (h) {
+    // An indented bullet is a sub-point of the one above it (one level is enough here).
+    const li = line.match(/^(\s*)[-*]\s+(.*)$/);
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+      // A divider line: the answer reads fine without it, and "---" as text is noise.
+      closeList();
+    } else if (h) {
       closeList();
       const lvl = h[1].length;
       out.push(`<h${lvl} class="mt-3 mb-1 font-semibold">${inline(h[2])}</h${lvl}>`);
     } else if (li) {
-      if (!inList) {
+      const first = !inList;
+      if (first) {
         out.push('<ul class="my-1 list-disc space-y-0.5 pl-5">');
         inList = true;
       }
-      out.push(`<li>${inline(li[1])}</li>`);
+      const sub = !first && li[1].length >= 2;
+      out.push(`<li${sub ? ' class="ml-5 list-[circle]"' : ""}>${inline(li[2])}</li>`);
     } else if (!line.trim()) {
       closeList();
     } else {

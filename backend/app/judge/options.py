@@ -10,6 +10,12 @@ The pipeline is composed dynamically per call from its option (no fixed architec
                         reports: checklist + raw
     RAW_ONLY (B)        no agents, no LLM
                         reports: raw transcript only
+    QUICK_AUDIT (E)     scorecard + KB → quick audit only
+                        reports: short audit (score + quick feedback) + raw
+
+Independently of the option, every judged call ALSO gets the quick audit when the
+portfolio has a QA scorecard in use (see ``app.scorecards``). QUICK_AUDIT is the option
+that produces *only* that.
 
 Inputs per agent (see §7.3): the MERGED and standalone feedback/checklist agents are
 multimodal (audio + transcript + their grounding); the ideal rewriter is text-only
@@ -26,11 +32,20 @@ class ProcessingOption(enum.StrEnum):
     RAW_ONLY = "RAW_ONLY"  # B — raw transcript only
     FEEDBACK_IDEAL = "FEEDBACK_IDEAL"  # C — feedback + ideal + raw
     CHECKLIST_ONLY = "CHECKLIST_ONLY"  # D — checklist + raw
+    QUICK_AUDIT = "QUICK_AUDIT"  # E — short audit (scorecard + quick feedback) + raw
 
 
 def needs_judge(opt: ProcessingOption) -> bool:
     """False only for RAW_ONLY — that call completes straight after STT, no LLM, no report."""
     return opt is not ProcessingOption.RAW_ONLY
+
+
+def needs_report(opt: ProcessingOption) -> bool:
+    """True when the option produces the detailed report (feedback / checklist / ideal).
+
+    False for RAW_ONLY (nothing) and QUICK_AUDIT (the short audit only).
+    """
+    return opt not in (ProcessingOption.RAW_ONLY, ProcessingOption.QUICK_AUDIT)
 
 
 def needs_feedback(opt: ProcessingOption) -> bool:

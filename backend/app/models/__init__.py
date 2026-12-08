@@ -214,6 +214,9 @@ class JobState(enum.StrEnum):
     PENDING_TRANSCRIPTION = "PENDING_TRANSCRIPTION"
     AWAITING_TRANSCRIPT = "AWAITING_TRANSCRIPT"  # parked; only webhook/reconciler advances
     PENDING_JUDGE = "PENDING_JUDGE"
+    # A finished call queued for the QA audit alone: the scorecard is re-applied to the
+    # stored transcript and recording. No re-upload, no re-transcription, no reports.
+    PENDING_AUDIT = "PENDING_AUDIT"
     DONE = "DONE"
     FAILED = "FAILED"
 
@@ -222,6 +225,7 @@ class JobState(enum.StrEnum):
 CLAIMABLE_STATES: tuple[str, ...] = (
     JobState.PENDING_TRANSCRIPTION.value,
     JobState.PENDING_JUDGE.value,
+    JobState.PENDING_AUDIT.value,
 )
 
 
@@ -255,6 +259,10 @@ class Call(Base):
     # Auditor override of the agent name (durable: survives report re-processing, unlike the
     # auto-extracted reports.agent_name which is rebuilt on re-judge). NULL = use the auto value.
     agent_name_override: Mapped[str | None] = mapped_column(String(200))
+    # Set by the retention sweep once this call's recording + transcript objects are deleted.
+    # The call row itself (and its reports, scores and audit) is KEPT: results outlive the
+    # media. Non-null therefore means "audio and transcript are gone; do not offer them".
+    media_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -531,6 +539,184 @@ class OutputSchema(Base):
     )
 
 
+# ─────────────────────────────────────────────── QA scorecards + quick audits ──
+
+
+# ``text("true")`` as a constant: ScorecardItem has a column called ``text``, which shadows
+# the SQLAlchemy helper inside that class body.
+_SQL_TRUE = text("true")
+
+
+class Scorecard(Base):
+    """A short, weighted QA scorecard for one process (portfolio).
+
+    Deliberately separate from ``checklists``: the detailed checklist answers "what happened,
+    item by item, in depth"; the scorecard answers "what is this call's score" and is tied to
+    agent incentives. Keeping them in different tables means nothing in the checklist flows
+    (pickers, exports, default selection) can accidentally pick up a scorecard.
+
+    Versioned exactly like a checklist: once a version has scored a call it is immutable, and
+    editing it publishes a new version, so a stored score always points at the items and
+    weights it was actually computed from.
+    """
+
+    __tablename__ = "scorecards"
+    id: Mapped[uuid.UUID] = _pk()
+    portfolio_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    family_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # active | archived (superseded by a newer version) | deleted (soft; history stays intact)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    # The one scorecard new calls in this portfolio are scored against.
+    in_use: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    # A call at or above this percentage is a pass (shown green).
+    pass_threshold: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=70, server_default=text("70")
+    )
+    # Plain-language notes about the process, read by the AI next to the items: what
+    # the calls are, the terms used, any rule particular to this process. This is what
+    # lets a new kind of process be audited without a code change.
+    process_brief: Mapped[str | None] = mapped_column(Text)
+    # The call types this process sorts calls into, [{name, description}], in display
+    # order. The AI puts every audited call in exactly one (or none, when none fits).
+    # NULL = saved before call types existed: the default list applies.
+    call_types: Mapped[list[dict[str, str]] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        default=lambda: datetime.now(UTC),
+        onupdate=lambda: datetime.now(UTC),
+        nullable=False,
+    )
+
+    items: Mapped[list[ScorecardItem]] = relationship(
+        back_populates="scorecard", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        Index(
+            "uq_scorecard_inuse", "portfolio_id", unique=True, postgresql_where=text("in_use")
+        ),
+    )
+
+
+class ScorecardItem(Base):
+    __tablename__ = "scorecard_items"
+    id: Mapped[uuid.UUID] = _pk()
+    scorecard_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scorecards.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    weight: Mapped[float] = mapped_column(Float, nullable=False, default=5)  # points available
+    # HRD (high-risk defect) | MRD (medium) | LRD (low). Unmarked = LRD.
+    severity: Mapped[str] = mapped_column(String(8), nullable=False, default="LRD")
+    # OBJECTIVE = all or nothing; SUBJECTIVE = partial marks allowed
+    scoring: Mapped[str] = mapped_column(String(12), nullable=False, default="OBJECTIVE")
+    # False = cannot be judged from a recording at all (CRM notes, dispositions). Never sent to
+    # the model and never counted; shown as "Non-auditable" so a human knows to check it.
+    auditable: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=_SQL_TRUE
+    )
+    # False = "monitor only": the AI still judges the item and the result is shown and
+    # counted in insights, but it never moves the score, the HRD count or pass/fail.
+    scored: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=_SQL_TRUE
+    )
+    guidance: Mapped[str | None] = mapped_column(Text)
+    # ITEM = a scorecard line. METRIC = a tracked metric: an outcome the AI records on every
+    # call (did it happen: yes / no / did not apply) together with the reason when it did
+    # not. A metric is never scored and never touches the HRD count or pass/fail; it exists
+    # so managers can see a rate and what is driving it. Stored in this table so it gets
+    # the same versioning, re-apply and storage as an item.
+    kind: Mapped[str] = mapped_column(
+        String(8), nullable=False, default="ITEM", server_default="ITEM"
+    )
+    # Metrics only: the reasons the AI chooses from when the answer is "no" (list of str).
+    # A fixed list is what makes "why" countable across calls.
+    reasons: Mapped[list[str] | None] = mapped_column(JSONB)
+
+    scorecard: Mapped[Scorecard] = relationship(back_populates="items")
+
+
+class CallAudit(Base):
+    """The short audit of one call: unified score, HRD failures, summary and quick feedback.
+
+    One row per call (rebuilt on a re-run). Survives the 30-day media purge: the recording
+    and transcript age out, the result does not.
+    """
+
+    __tablename__ = "call_audits"
+    id: Mapped[uuid.UUID] = _pk()
+    call_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("calls.id", ondelete="CASCADE"), nullable=False, unique=True
+    )
+    # DEFERRED (checked at commit, not per statement). Deleting a portfolio cascades to its
+    # scorecards AND, through its calls, to these audit rows. Postgres runs those cascades in
+    # trigger-name order, so an immediate check here passes or fails depending on object ids.
+    # Deferring it makes the portfolio delete reliable, while a scorecard that still has
+    # audits can still never be hard-deleted on its own (that commit fails).
+    scorecard_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scorecards.id", deferrable=True, initially="DEFERRED"),
+        nullable=False,
+        index=True,
+    )
+    # NULL when nothing on the scorecard could be scored (e.g. the call dropped at hello).
+    # Such a call is "not scored", which is different from scoring zero.
+    score_pct: Mapped[float | None] = mapped_column(Float)
+    points_awarded: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    points_possible: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    hrd_total: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    hrd_failed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Threshold in force when the call was scored, so later edits do not rewrite history.
+    pass_threshold: Mapped[int] = mapped_column(Integer, nullable=False, default=70)
+    executive_summary: Mapped[str | None] = mapped_column(Text)
+    call_outcome: Mapped[str | None] = mapped_column(String(160))
+    # One of the scorecard's call types, exactly as named there; NULL = none fitted.
+    call_type: Mapped[str | None] = mapped_column(String(80), index=True)
+    # {did_well: [str], improve: [{issue, instead}],
+    #  objections: [{objection, category, handling, agent_did, missing, rebuttal}]}
+    feedback: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _created_at()
+
+    items: Mapped[list[CallAuditItem]] = relationship(
+        back_populates="audit", cascade="all, delete-orphan"
+    )
+
+
+class CallAuditItem(Base):
+    __tablename__ = "call_audit_items"
+    id: Mapped[uuid.UUID] = _pk()
+    audit_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("call_audits.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # DEFERRED for the same reason as CallAudit.scorecard_id.
+    scorecard_item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("scorecard_items.id", deferrable=True, initially="DEFERRED"),
+        nullable=False,
+        index=True,
+    )
+    # YES | NO | PARTIAL | NA | NON_AUDITABLE
+    outcome: Mapped[str] = mapped_column(String(16), nullable=False)
+    awarded: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    # Points this item contributed to the denominator (0 when NA / non-auditable).
+    possible: Mapped[float] = mapped_column(Float, nullable=False, default=0)
+    evidence_quote: Mapped[str | None] = mapped_column(Text)
+    evidence_offset_sec: Mapped[float | None] = mapped_column(Float)
+    reason: Mapped[str | None] = mapped_column(Text)  # the model's short justification
+    # Tracked metrics only, and only when the outcome is NO: which of the metric's reasons
+    # applied ("Other" when none fitted). This is the column insights group by.
+    reason_category: Mapped[str | None] = mapped_column(String(120))
+
+    audit: Mapped[CallAudit] = relationship(back_populates="items")
+
+
 __all__ = [
     "Base",
     "JobState",
@@ -558,4 +744,8 @@ __all__ = [
     "AgentPrompt",
     "ReportTemplate",
     "OutputSchema",
+    "Scorecard",
+    "ScorecardItem",
+    "CallAudit",
+    "CallAuditItem",
 ]

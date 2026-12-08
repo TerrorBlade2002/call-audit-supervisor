@@ -20,6 +20,7 @@ from app.judge.embeddings import Embedder, GeminiEmbedder, StubEmbedder
 from app.judge.gemini import AudioUploader, GeminiFileUploader, build_gemini_client
 from app.judge.merged import GeminiMerged, MergedGenerator, StubMerged
 from app.judge.narrative import GeminiNarrative, NarrativeGenerator, StubNarrative
+from app.judge.quick_audit import GeminiQuickAuditor, QuickAuditor, StubQuickAuditor
 from app.judge.subjective import GeminiSubjective, StubSubjective, SubjectiveGenerator
 from app.notifier import PgNotifier
 from app.orchestration.engine import EngineDeps, default_make_daily_cap
@@ -116,6 +117,14 @@ def _build_merged(gclient: object) -> MergedGenerator:
     )
 
 
+def _build_quick_auditor(gclient: object) -> QuickAuditor:
+    if gclient is None:
+        return StubQuickAuditor()
+    return GeminiQuickAuditor(
+        client=gclient, model=settings.gemini_model_primary, retry=settings.ratelimit
+    )
+
+
 def _build_audio_uploader(gclient: object) -> AudioUploader | None:
     """Files API uploader when Gemini is real and the flag is on; None → inline bytes."""
     if gclient is None or not settings.gemini_use_files_api:
@@ -156,6 +165,7 @@ def build_deps(http: httpx.AsyncClient) -> EngineDeps:
         subjective=_build_subjective(gclient),
         rewriter=_build_rewriter(gclient),
         audio_uploader=_build_audio_uploader(gclient),
+        quick_auditor=_build_quick_auditor(gclient),
     )
 
 

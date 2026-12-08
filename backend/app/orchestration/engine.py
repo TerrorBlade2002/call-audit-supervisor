@@ -21,6 +21,7 @@ from app.judge.embeddings import Embedder
 from app.judge.gemini import AudioUploader
 from app.judge.merged import MergedGenerator
 from app.judge.narrative import NarrativeGenerator
+from app.judge.quick_audit import QuickAuditor
 from app.judge.routing import RoutingConfig
 from app.judge.subjective import SubjectiveGenerator
 from app.models import JobState
@@ -31,6 +32,7 @@ from app.orchestration.handlers import (
     Deferred,
     JobView,
     Park,
+    handle_audit,
     handle_judge,
     handle_transcription,
 )
@@ -66,6 +68,8 @@ class EngineDeps:
     rewriter: NarrativeGenerator | None = None
     # Files API uploader for judge audio (None → inline bytes, the pre-Files-API behavior).
     audio_uploader: AudioUploader | None = None
+    # The short QA audit agent (None → the scorecard audit never runs).
+    quick_auditor: QuickAuditor | None = None
 
     def routing_config(self) -> RoutingConfig:
         r = self.settings.router
@@ -133,6 +137,16 @@ async def process_one(session: AsyncSession, job: ClaimedJob, deps: EngineDeps) 
                 subjective=deps.subjective,
                 rewriter=deps.rewriter,
                 audio_uploader=deps.audio_uploader,
+                quick_auditor=deps.quick_auditor,
+            )
+        elif state is JobState.PENDING_AUDIT:
+            outcome = await handle_audit(
+                view,
+                session=session,
+                limiters=deps.limiters,
+                storage=deps.storage,
+                audio_uploader=deps.audio_uploader,
+                quick_auditor=deps.quick_auditor,
             )
         else:  # defensive: a non-claimable state should never be claimed
             from app.ratelimit.backoff import FatalError
@@ -219,6 +233,17 @@ async def _apply_failure(
         )
         return None
     # DeadLetter
+    if state is JobState.PENDING_AUDIT:
+        # The call was already finished; only the re-audit failed. Its reports and its
+        # previous audit are intact, so it returns to DONE instead of FAILED.
+        log.error(
+            "job.reaudit_failed", job_id=str(job.id), attempts=decision.attempts,
+            reason=decision.reason,
+        )
+        await queue.restore_done(
+            session, job.id, note=f"QA re-audit did not finish: {decision.reason}"[:2000]
+        )
+        return JobState.DONE
     log.error(  # alert signal (§16.4): dead-letter count
         "job.dead_letter", job_id=str(job.id), state=state,
         attempts=decision.attempts, reason=decision.reason,

@@ -40,10 +40,10 @@ export function ExportMenu({ portfolioId }: { portfolioId: string }) {
     <div ref={ref} className="relative">
       <button
         onClick={() => setOpen((v) => !v)}
-        title="Download the full checklist results — every call, all batches"
+        title="Detailed checklist results as a CSV: every call judged under a checklist, one column per checklist item"
         className="rounded-lg border border-white/50 bg-white/40 px-2.5 py-1 hover:bg-white/70"
       >
-        All-calls CSV ▾
+        Checklist CSV ▾
       </button>
       {open && (
         <div className="absolute right-0 z-50 mt-1 w-72 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl">

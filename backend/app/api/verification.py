@@ -17,6 +17,7 @@ from app.config import settings
 from app.db import get_session
 from app.models import Call, Report
 from app.rbac import Action
+from app.retention import MEDIA_PURGED_DETAIL
 from app.schemas import (
     AgreementOut,
     DownloadUrlOut,
@@ -71,6 +72,8 @@ async def download_recording(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> DownloadUrlOut:
     call = await _call_for_report(session, report_id)
+    if call.media_purged_at is not None:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail=MEDIA_PURGED_DETAIL)
     url = _storage.presign_audio_get(call.r2_audio_uri)  # short-TTL presigned GET (NFR6)
     return DownloadUrlOut(url=url, expires_in=settings.r2_presign_ttl_seconds)
 
@@ -83,6 +86,8 @@ async def get_transcript(
 ) -> dict[str, Any]:
     """Diarized transcript inline (evidence deep-links to timestamps in the UI)."""
     call = await _call_for_report(session, report_id)
+    if call.media_purged_at is not None:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail=MEDIA_PURGED_DETAIL)
     transcript = await _storage.get_transcript(call.id)
     return transcript.to_dict()
 

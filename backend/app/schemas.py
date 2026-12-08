@@ -128,10 +128,19 @@ class CallOut(ORMModel):
     status: str | None  # job state: PENDING_TRANSCRIPTION/AWAITING_TRANSCRIPT/.../DONE/FAILED
     last_error: str | None = None  # graceful failure reason when status == FAILED
     report_id: uuid.UUID | None  # present once judged
-    option: str | None = None  # processing OPTION (FULL/RAW_ONLY/FEEDBACK_IDEAL/CHECKLIST_ONLY)
+    # processing OPTION (FULL/RAW_ONLY/FEEDBACK_IDEAL/CHECKLIST_ONLY/QUICK_AUDIT)
+    option: str | None = None
     created_at: datetime
-    # when processing ended (DONE → report time, else FAILED time)
+    # when processing ended (DONE → report/audit time, else FAILED time)
     completed_at: datetime | None = None
+    # The short QA audit, when the call was scored against a scorecard.
+    has_audit: bool = False
+    audit_score: float | None = None  # unified score %, None = nothing scorable
+    audit_passed: bool | None = None
+    audit_hrd_failed: int | None = None
+    audit_hrd_total: int | None = None
+    # True once retention has removed the recording + transcript (results are kept).
+    media_purged: bool = False
 
 
 class CallRegisterResponse(BaseModel):
@@ -274,6 +283,8 @@ class TranscriptLogOut(BaseModel):
     call_id: uuid.UUID
     agent_name: str | None
     created_at: datetime
+    original_filename: str | None = None
+    duration_sec: int | None = None
 
 
 # --- auth + user management ---

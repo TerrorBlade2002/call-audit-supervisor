@@ -11,6 +11,8 @@ const AGENT_TABS = [
   { key: "checklist", label: "Checklist" },
   { key: "ideal", label: "Ideal rewriter" },
   { key: "merged", label: "Merged (feedback + checklist)" },
+  { key: "qa_audit", label: "QA audit (scorecard)" },
+  { key: "insights", label: "Ask AI (insights)" },
 ] as const;
 
 // Super-admin "Agent Studio": pick a binding scope (Global → Portfolio → Folder), then edit each
@@ -31,7 +33,14 @@ export function PromptBuilder({ onClose }: { onClose: () => void }) {
 
   const scope: Scope = { portfolioId, agentId };
   const isTemplate = tab === "template";
-  const kind: "template" | "prompt" | "schema" = isTemplate ? "template" : mode;
+  // The QA audit and Ask AI agents have a fixed output format (the score is computed from
+  // it), so only their prompt can be edited.
+  const promptOnly = tab === "qa_audit" || tab === "insights";
+  const kind: "template" | "prompt" | "schema" = isTemplate
+    ? "template"
+    : promptOnly
+      ? "prompt"
+      : mode;
 
   const { data: portfolios = [] } = useQuery({
     queryKey: ["studio-portfolios"],
@@ -286,7 +295,14 @@ export function PromptBuilder({ onClose }: { onClose: () => void }) {
         </button>
       </div>
 
-      {!isTemplate && (
+      {promptOnly && (
+        <p className="mb-3 rounded-lg border border-gray-200 bg-white/60 px-3 py-2 text-xs text-gray-500">
+          {tab === "qa_audit"
+            ? "This agent scores a call against the QA scorecard and writes the short audit. Its prompt holds the general judging rules; what is specific to a process belongs in the scorecard itself (item guidance and “About this process”), which supervisors edit under Setup → QA scorecard. The output format and the score calculation are fixed."
+            : "This agent answers the “Ask about these calls” box in Insights from the audited calls in scope. Bind a prompt per process or globally (folders do not apply). It is always given exact figures computed by the system."}
+        </p>
+      )}
+      {!isTemplate && !promptOnly && (
         <div className="mb-3 inline-flex rounded-lg border border-gray-200 p-0.5 text-xs">
           {(["prompt", "schema"] as const).map((m) => (
             <button

@@ -25,6 +25,7 @@ from app.judge.options import ProcessingOption
 from app.models import Agent
 from app.rbac import Action
 from app.schemas import CallRegisterResponse, PresignItem, PresignRequest, PresignResponse
+from app.scorecards.service import get_in_use
 from app.storage import build_s3_client, build_storage, presign_put, recording_key
 
 router = APIRouter(tags=["uploads"])
@@ -137,6 +138,17 @@ async def upload_recordings(
     await _require_agent(session, pid, aid)
     if not files:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="no files")
+    parsed_option = _parse_option(option)
+    # Refuse before any bytes are stored: a QUICK_AUDIT call with no scorecard to score
+    # against could only fail later, after the recording was uploaded and transcribed.
+    if parsed_option is ProcessingOption.QUICK_AUDIT and (
+        await get_in_use(session, pid) is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No QA scorecard is switched on for this process. Create one (or switch "
+            "one on) in the Scorecard builder first.",
+        )
     if len(files) > MAX_UPLOAD_FILES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -168,7 +180,7 @@ async def upload_recordings(
 
     return await register_keys(
         session, pid=pid, aid=aid, keys=registered, uploaded_by=ctx.user.id,
-        option=_parse_option(option),
+        option=parsed_option,
         checklist_id=_parse_uuid(checklist_id),
         kb_doc_ids=_parse_uuid_list(kb_doc_ids),
         batch_id=_parse_uuid(batch_id, "batch id"),

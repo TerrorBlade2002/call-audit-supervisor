@@ -10,7 +10,7 @@ import { useToasts } from "../lib/toast";
 // little under 100 MB to leave room for multipart framing.
 const MAX_REQUEST_BYTES = 95 * 1024 * 1024;
 
-// The four processing OPTIONs (input feature §3) — each fully determines the pipeline + which
+// The processing OPTIONs (input feature §3) — each fully determines the pipeline + which
 // inputs it needs (a checklist and/or the knowledge base).
 const OPTIONS = [
   {
@@ -18,6 +18,12 @@ const OPTIONS = [
     label: "All reports",
     desc: "Feedback + checklist + ideal + raw transcript",
     needs: "Needs a checklist + the knowledge base",
+  },
+  {
+    value: "QUICK_AUDIT",
+    label: "Quick QA audit",
+    desc: "QA score + short feedback + raw transcript (no detailed reports)",
+    needs: "Needs a QA scorecard switched on",
   },
   {
     value: "FEEDBACK_IDEAL",
@@ -47,6 +53,7 @@ const reportsFor = (o: string) =>
     FEEDBACK_IDEAL: "feedback · ideal · raw",
     CHECKLIST_ONLY: "checklist · raw",
     RAW_ONLY: "raw transcript",
+    QUICK_AUDIT: "QA audit · raw",
   })[o] ?? "";
 
 export function UploadDialog({
@@ -90,6 +97,13 @@ export function UploadDialog({
     refetchInterval: 4000,
   });
   const remaining = quota?.remaining ?? 10;
+  // Whether this process scores calls. With a scorecard switched on, every option that
+  // runs the AI also produces the short QA audit; Quick QA audit produces only that.
+  const { data: scorecards } = useQuery({
+    queryKey: ["scorecards", portfolioId],
+    queryFn: () => api.listScorecards(portfolioId),
+  });
+  const scorecardInUse = scorecards?.find((s) => s.in_use) ?? null;
 
   // Preselect the default checklist so the choice is always explicit (never a silent blank).
   useEffect(() => {
@@ -129,6 +143,13 @@ export function UploadDialog({
         pushToast('Select at least one KB document, or choose "All documents".', "error");
         return;
       }
+    }
+    if (option === "QUICK_AUDIT" && scorecards && !scorecardInUse) {
+      pushToast(
+        "No QA scorecard is switched on for this process. Set one up under Setup → QA scorecard first.",
+        "error",
+      );
+      return;
     }
     if (!files.length) {
       pushToast("Choose at least one recording to upload.", "error");
@@ -190,7 +211,9 @@ export function UploadDialog({
     needsChecklist(option) && `Checklist: ${selChecklist ? selChecklist.name : "—"}`,
     needsKb(option) &&
       `KB: ${kbMode === "all" ? `all ${kbDocs.length} doc(s)` : `${kbDocIds.size} selected`}`,
-    `Reports: ${reportsFor(option)}`,
+    `Reports: ${reportsFor(option)}${
+      scorecardInUse && option !== "RAW_ONLY" && option !== "QUICK_AUDIT" ? " · QA audit" : ""
+    }`,
   ].filter(Boolean);
 
   return (
@@ -244,6 +267,22 @@ export function UploadDialog({
             </label>
           ))}
         </div>
+
+        {scorecards &&
+          option !== "RAW_ONLY" &&
+          (scorecardInUse ? (
+            <p className="mt-2 rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+              QA score: each call is also scored against “{scorecardInUse.name}” (pass mark{" "}
+              {scorecardInUse.pass_threshold}%).
+            </p>
+          ) : (
+            option === "QUICK_AUDIT" && (
+              <p className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                No QA scorecard is switched on for this process. Set one up under Setup → QA
+                scorecard first.
+              </p>
+            )
+          ))}
 
         {needsChecklist(option) && (
           <div className="mt-4">
