@@ -95,6 +95,15 @@ class KbAttacher:
     ) -> KnowledgeBase | None:
         docs = await load_kb_docs(session, portfolio_id, doc_ids)
         files = [f for f in [await self._attach(d) for d in docs] if f is not None]
+        # One line per job saying exactly what the AI was given, so "did this call use the
+        # knowledge base?" can be answered from the worker logs.
+        log.info(
+            "kb.attached",
+            portfolio_id=str(portfolio_id),
+            documents=len(docs),
+            attached=[f"{f.name} ({f.mime_type})" for f in files],
+            left_out=len(docs) - len(files),
+        )
         return KnowledgeBase(tuple(files)) if files else None
 
     async def _attach(self, doc: KbDoc) -> KbFile | None:
