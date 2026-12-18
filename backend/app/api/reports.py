@@ -15,6 +15,7 @@ from app.authz import AuthContext, authorize_report, authorize_report_item
 from app.config import settings
 from app.db import get_session
 from app.models import Call
+from app.processing import NO_TRANSCRIPT_DETAIL, NO_TRANSCRIPTION
 from app.rbac import Action
 from app.reports.service import (
     load_report,
@@ -168,6 +169,10 @@ async def download_report_transcript(
     call = await session.get(Call, report.call_id)
     if call is not None and call.media_purged_at is not None:
         raise HTTPException(status_code=status.HTTP_410_GONE, detail=MEDIA_PURGED_DETAIL)
+    if call is not None and call.r2_transcript_uri is None and (
+        call.transcription_model == NO_TRANSCRIPTION
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NO_TRANSCRIPT_DETAIL)
     if call is None or call.r2_transcript_uri is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no transcript")
     transcript = await _storage.get_transcript(call.id)

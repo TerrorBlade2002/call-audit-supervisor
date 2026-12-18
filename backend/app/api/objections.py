@@ -1,4 +1,4 @@
-"""Portfolio objection views (§7.5/FR10): the never-cleared clusters + an append-only log."""
+"""Portfolio objection log (FR10): every objection the detailed reports recorded."""
 
 from __future__ import annotations
 
@@ -14,10 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api import csv_safe
 from app.authz import AuthContext, authorize
 from app.db import get_session
-from app.judge.clustering import cluster_objections
 from app.models import Agent, Call, Objection, Report
 from app.rbac import Action
-from app.schemas import ObjectionClusterOut, ObjectionLogOut
+from app.schemas import ObjectionLogOut
 
 router = APIRouter(tags=["objections"])
 
@@ -45,25 +44,6 @@ async def _objection_log(session: AsyncSession, pid: uuid.UUID) -> list[Objectio
             original_filename=filename,
         )
         for c, t, x, agent_name, folder, cleared, filename in rows
-    ]
-
-
-@router.get("/portfolios/{pid}/objections", response_model=list[ObjectionClusterOut])
-async def list_objection_clusters(
-    pid: uuid.UUID,
-    _ctx: Annotated[AuthContext, Depends(authorize(Action.INSIGHTS_VIEW))],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> list[ObjectionClusterOut]:
-    clusters = await cluster_objections(session, pid)
-    return [
-        ObjectionClusterOut(
-            representative_text=c.representative_text,
-            count=c.count,
-            cleared_count=c.cleared_count,
-            never_cleared=c.never_cleared,
-            examples=c.examples,
-        )
-        for c in clusters
     ]
 
 

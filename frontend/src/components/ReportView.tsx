@@ -175,7 +175,18 @@ export function ReportView({ reportId, onBack }: { reportId: string; onBack: () 
   });
   const dlTranscript = useMutation({
     mutationFn: () => api.downloadReportTranscript(reportId),
-    onError: () => setVerifyMsg("Transcript download failed."),
+    onError: (e) => {
+      let msg = "Transcript download failed.";
+      if (e instanceof ApiError && e.status === 404) {
+        try {
+          const detail = String(JSON.parse(e.message).detail ?? "");
+          if (detail && detail !== "no transcript") msg = detail;
+        } catch {
+          // keep the generic message
+        }
+      }
+      setVerifyMsg(msg);
+    },
   });
 
   if (isLoading || !report)
@@ -462,14 +473,24 @@ export function ReportView({ reportId, onBack }: { reportId: string; onBack: () 
 
         {activeTab === "transcript" && (
           <GlassCard title="Raw Transcript">
-            <p className="text-sm text-slate-400">
-              The raw STT transcript is download-only (no in-app preview).
-            </p>
-            <div className="mt-3">
-              <Btn onClick={() => dlTranscript.mutate()} busy={dlTranscript.isPending}>
-                {dlTranscript.isPending ? "Preparing…" : "Download transcript (.txt)"}
-              </Btn>
-            </div>
+            {report.no_transcript ? (
+              <p className="text-sm text-slate-400">
+                No transcript was made for this call: its process is set to no transcription,
+                so the AI audited it by listening to the recording. Evidence times in the
+                checklist point into the recording.
+              </p>
+            ) : (
+              <>
+                <p className="text-sm text-slate-400">
+                  The raw STT transcript is download-only (no in-app preview).
+                </p>
+                <div className="mt-3">
+                  <Btn onClick={() => dlTranscript.mutate()} busy={dlTranscript.isPending}>
+                    {dlTranscript.isPending ? "Preparing…" : "Download transcript (.txt)"}
+                  </Btn>
+                </div>
+              </>
+            )}
           </GlassCard>
         )}
 

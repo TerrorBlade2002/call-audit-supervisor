@@ -16,7 +16,16 @@ from typing import Any, Protocol
 from google.genai import types
 
 from app.config import RateLimitSettings
-from app.judge.gemini import response_schema_kwargs, translate_genai_error
+from app.judge.client import transcript_block
+from app.judge.gemini import (
+    AudioRef,
+    KnowledgeBase,
+    audio_part,
+    kb_note,
+    kb_parts,
+    response_schema_kwargs,
+    translate_genai_error,
+)
 from app.judge.prompts import (
     IMPARTIALITY_DIRECTIVE,
     REWRITER_AGENT_PROMPT,
@@ -40,20 +49,16 @@ class NarrativeGenerator(Protocol):
     async def generate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         verdicts: list[VerdictSummary],
         subjective: dict[str, Any],
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
+        audio: AudioRef | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         ...
-
-
-def _transcript_text(transcript: Transcript) -> str:
-    if transcript.utterances:
-        return "\n".join(f"[{u.speaker}] {u.text}" for u in transcript.utterances)
-    return transcript.text
 
 
 def _system(body: str | None) -> str:
@@ -67,12 +72,14 @@ class StubNarrative:
     async def generate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         verdicts: list[VerdictSummary],
         subjective: dict[str, Any],
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
+        audio: AudioRef | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         fails = [v.text for v in verdicts if v.answer == "FAIL"]
         return {
@@ -102,10 +109,10 @@ class GeminiNarrative:
 
     def _prompt(
         self,
-        transcript: Transcript,
+        transcript: Transcript | None,
         verdicts: list[VerdictSummary],
         subjective: dict[str, Any],
-        kb: str | None,
+        kb: KnowledgeBase | None,
     ) -> str:
         findings = "\n".join(
             f"- [{v.section}] {v.text}: {v.answer or 'N/A'} | evidence: "
@@ -114,27 +121,35 @@ class GeminiNarrative:
         )
         n_fail = sum(1 for v in verdicts if v.answer == "FAIL")
         subj = subjective.get("summary") or subjective.get("coaching") or ""
-        kb_block = (
-            f"KNOWLEDGE BASE (Everest operational documents):\n{kb}\n\n" if kb else ""
-        )
         return (
-            f"{kb_block}"
+            f"{kb_note(kb)}"
             f"SUBJECTIVE FEEDBACK (Agent 1): {subj}\n\n"
             f"EVIDENCED FINDINGS ({n_fail} FAIL):\n{findings}\n\n"
-            f"TRANSCRIPT (data):\n{_transcript_text(transcript)}\n\n"
+            f"{transcript_block(transcript, 'data')}"
             "Return JSON: {already_ideal(bool), ideal_conversation:[{speaker,text}]} only."
         )
 
     async def generate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         verdicts: list[VerdictSummary],
         subjective: dict[str, Any],
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
+        audio: AudioRef | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
+        # Text-only when there is a transcript (the conversation to rewrite is in it). With no
+        # transcript the recording is the only copy of the conversation, so it is attached.
+        parts: list[types.Part] = []
+        if transcript is None and audio is not None:
+            parts.append(audio_part(audio))
+        parts.extend(kb_parts(kb))
+        parts.append(
+            types.Part.from_text(text=self._prompt(transcript, verdicts, subjective, kb))
+        )
         schema_kw = response_schema_kwargs(IdealOut, schema_override)
         config = types.GenerateContentConfig(
             system_instruction=_system(system_prompt),
@@ -147,8 +162,8 @@ class GeminiNarrative:
         async def _call() -> str:
             try:
                 resp = await self._client.aio.models.generate_content(
-                    model=self._model,
-                    contents=self._prompt(transcript, verdicts, subjective, kb),
+                    model=model or self._model,
+                    contents=[types.Content(role="user", parts=parts)],
                     config=config,
                 )
             except Exception as exc:  # noqa: BLE001

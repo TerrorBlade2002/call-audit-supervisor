@@ -121,6 +121,10 @@ def report_pdf_key(call_id: uuid.UUID) -> str:
 class StorageService(Protocol):
     """Storage operations the worker needs. Swappable: R2 in prod, fake in tests."""
 
+    #: True when presign_audio_get gives a URL an outside service can download (R2). Local
+    #: disk can't, so the recording is handed to the transcription service directly instead.
+    public_audio_urls: bool
+
     async def put_recording(self, key: str, data: bytes, content_type: str) -> str:
         """Store an uploaded recording server-side (upload proxy). Returns the key.
 
@@ -178,9 +182,23 @@ class StorageService(Protocol):
         """Delete the stored report artifacts (HTML + PDF; idempotent)."""
         ...
 
+    async def put_kb(self, key: str, data: bytes, content_type: str) -> str:
+        """Store a knowledge-base document (retained; no lifecycle). Returns the key."""
+        ...
+
+    async def get_kb_bytes(self, key: str) -> bytes | None:
+        """A knowledge-base document's bytes (None if the object is missing)."""
+        ...
+
+    async def delete_kb(self, key: str) -> None:
+        """Delete a knowledge-base document (idempotent)."""
+        ...
+
 
 class R2Storage:
     """Real R2-backed storage service."""
+
+    public_audio_urls = True
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -296,14 +314,48 @@ class R2Storage:
                 self._s3.delete_object, Bucket=self._settings.r2_bucket_reports, Key=key
             )
 
+    async def put_kb(self, key: str, data: bytes, content_type: str) -> str:
+        await asyncio.to_thread(
+            self._s3.put_object,
+            Bucket=self._settings.r2_bucket_kb,
+            Key=key,
+            Body=data,
+            ContentType=content_type,
+        )
+        return key
+
+    async def get_kb_bytes(self, key: str) -> bytes | None:
+        from botocore.exceptions import ClientError
+
+        def _get() -> bytes | None:
+            try:
+                obj = self._s3.get_object(Bucket=self._settings.r2_bucket_kb, Key=key)
+                return bytes(obj["Body"].read())
+            except ClientError as exc:
+                # Only a missing object is "missing". Anything else (no permission, an outage)
+                # is raised, so audits never quietly run without the knowledge base.
+                if exc.response.get("Error", {}).get("Code") in ("NoSuchKey", "404", "NotFound"):
+                    return None
+                raise
+
+        return await asyncio.to_thread(_get)
+
+    async def delete_kb(self, key: str) -> None:
+        await asyncio.to_thread(
+            self._s3.delete_object, Bucket=self._settings.r2_bucket_kb, Key=key
+        )
+
 
 class FakeStorage:
     """In-memory storage double for tests (per-process, not shared)."""
+
+    public_audio_urls = True
 
     def __init__(self) -> None:
         self.transcripts: dict[str, Transcript] = {}
         self.recordings: dict[str, bytes] = {}
         self.reports: dict[str, str] = {}
+        self.kb: dict[str, bytes] = {}
 
     async def put_recording(self, key: str, data: bytes, content_type: str) -> str:
         self.recordings[key] = data
@@ -353,11 +405,24 @@ class FakeStorage:
         self.reports.pop(report_key(call_id), None)
         self.reports.pop(report_pdf_key(call_id), None)
 
+    async def put_kb(self, key: str, data: bytes, content_type: str) -> str:
+        self.kb[key] = data
+        return key
+
+    async def get_kb_bytes(self, key: str) -> bytes | None:
+        return self.kb.get(key)
+
+    async def delete_kb(self, key: str) -> None:
+        self.kb.pop(key, None)
+
 
 class LocalDiskStorage:
     """Filesystem-backed storage for local dev without R2. Shared across the api + worker
     processes via a common directory so transcripts written by the worker are readable by
-    the api (lazy narrative, transcript view). Recordings aren't stored (stub STT)."""
+    the api (lazy narrative, transcript view). Its audio "URLs" are placeholders, so the
+    worker hands recordings to the transcription service as bytes."""
+
+    public_audio_urls = False
 
     def __init__(self, base_dir: str) -> None:
         self._dir = Path(base_dir)
@@ -417,6 +482,22 @@ class LocalDiskStorage:
     async def delete_report(self, call_id: uuid.UUID) -> None:
         (self._dir / report_key(call_id)).unlink(missing_ok=True)
         (self._dir / report_pdf_key(call_id)).unlink(missing_ok=True)
+
+    def _kb_path(self, key: str) -> Path:
+        return self._dir / "kb" / key
+
+    async def put_kb(self, key: str, data: bytes, content_type: str) -> str:
+        path = self._kb_path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return key
+
+    async def get_kb_bytes(self, key: str) -> bytes | None:
+        path = self._kb_path(key)
+        return path.read_bytes() if path.exists() else None
+
+    async def delete_kb(self, key: str) -> None:
+        self._kb_path(key).unlink(missing_ok=True)
 
 
 def build_storage(settings: Settings) -> StorageService:

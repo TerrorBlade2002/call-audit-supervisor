@@ -1,4 +1,4 @@
-"""Phase 5 DoD: report production + routing flags + objection clustering. DB-backed."""
+"""Phase 5 DoD: report production + routing flags + objection log. DB-backed."""
 
 from __future__ import annotations
 
@@ -10,8 +10,6 @@ from sqlalchemy import select
 from app.checklists.service import create_default_checklist, get_default_checklist, get_items
 from app.db import session_scope
 from app.judge.client import StubJudge
-from app.judge.clustering import cluster_objections
-from app.judge.embeddings import StubEmbedder
 from app.judge.merged import StubMerged
 from app.judge.narrative import StubNarrative
 from app.judge.options import ProcessingOption
@@ -52,7 +50,7 @@ async def test_judge_produces_report_with_routing_flags() -> None:
         await judge_call(
             s, call_id=call_id, portfolio_id=pid, transcript=_TRANSCRIPT,
             option=ProcessingOption.FULL, merged_gen=StubMerged(),
-            rewriter_gen=StubNarrative(), embedder=StubEmbedder(), routing_config=_CFG,
+            rewriter_gen=StubNarrative(), routing_config=_CFG,
         )
 
     async with session_scope() as s:
@@ -66,9 +64,9 @@ async def test_judge_produces_report_with_routing_flags() -> None:
     free = [i for i in items if i.answer == "NA" and i.raw_answer]
     assert free, "expected free-text (subjective) items to carry a written answer"
     assert all(i.decided_by == "primary" for i in items)  # single tier; free-text accepted as-is
-    # Objection persisted with an embedding (for clustering).
+    # The objection is logged for the objections screen.
     assert len(objections) == 1
-    assert objections[0].embedding is not None
+    assert objections[0].text
 
 
 async def test_second_tier_resolves_escalations() -> None:
@@ -79,7 +77,7 @@ async def test_second_tier_resolves_escalations() -> None:
         await judge_call(
             s, call_id=call_id, portfolio_id=pid, transcript=_TRANSCRIPT,
             option=ProcessingOption.CHECKLIST_ONLY,
-            judge=StubJudge(flag_item_ids=flagged), embedder=StubEmbedder(),
+            judge=StubJudge(flag_item_ids=flagged),
             routing_config=_CFG, escalation_judge=StubJudge(),
         )
 
@@ -88,31 +86,3 @@ async def test_second_tier_resolves_escalations() -> None:
     # With a second tier configured, escalations route to tier1 — not human review.
     assert any(i.decided_by == "tier1" for i in items)
     assert all(not i.needs_human_review for i in items)
-
-
-async def test_objections_cluster_across_calls() -> None:
-    pid, call_a = await _seed_call()
-    # second call in the SAME portfolio
-    async with session_scope() as s:
-        a = Agent(portfolio_id=pid, name="A2")
-        s.add(a)
-        await s.flush()
-        c = Call(agent_id=a.id, portfolio_id=pid, r2_audio_uri="r2://y")
-        s.add(c)
-        await s.flush()
-        call_b = c.id
-
-    for cid in (call_a, call_b):
-        async with session_scope() as s:
-            await judge_call(
-                s, call_id=cid, portfolio_id=pid, transcript=_TRANSCRIPT,
-                option=ProcessingOption.FULL, merged_gen=StubMerged(),
-                rewriter_gen=StubNarrative(), embedder=StubEmbedder(), routing_config=_CFG,
-            )
-
-    async with session_scope() as s:
-        clusters = await cluster_objections(s, pid)
-    # Identical objection text across both calls → one cluster, count 2, never cleared.
-    assert len(clusters) == 1
-    assert clusters[0].count == 2
-    assert clusters[0].never_cleared is True

@@ -1,6 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
-import { api, ApiError } from "../lib/api";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { api, ApiError, NO_TRANSCRIPTION, type Portfolio } from "../lib/api";
 import { useToasts } from "../lib/toast";
 
 // Largest single request the deployment will carry. Recordings are uploaded one per request, so
@@ -68,6 +68,20 @@ export function UploadDialog({
   onUploaded: (count: number) => void;
 }) {
   const pushToast = useToasts((s) => s.push);
+  const qc = useQueryClient();
+  // This process's settings, from the portfolio list the sidebar already loaded. With no
+  // transcription the AI listens to each recording, and "Raw transcript only" has nothing to
+  // produce, so it is not offered.
+  const portfolio = useMemo(
+    () =>
+      qc
+        .getQueriesData<{ items: Portfolio[] }>({ queryKey: ["portfolios"] })
+        .flatMap(([, d]) => d?.items ?? [])
+        .find((p) => p.id === portfolioId),
+    [qc, portfolioId],
+  );
+  const noTranscript = portfolio?.transcription_model === NO_TRANSCRIPTION;
+  const options = OPTIONS.filter((o) => !(noTranscript && o.value === "RAW_ONLY"));
   const [option, setOption] = useState<string>("FULL");
   const [checklistId, setChecklistId] = useState<string>("");
   const [kbMode, setKbMode] = useState<"all" | "specific">("all");
@@ -240,8 +254,14 @@ export function UploadDialog({
         <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
           1 · What to produce
         </p>
+        {noTranscript && (
+          <p className="mb-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">
+            This process makes no transcript: the AI audits each call by listening to the
+            recording, so there is no raw transcript.
+          </p>
+        )}
         <div className="space-y-1.5">
-          {OPTIONS.map((o) => (
+          {options.map((o) => (
             <label
               key={o.value}
               className={`flex cursor-pointer items-start gap-2 rounded-lg border p-2.5 ${
@@ -259,7 +279,9 @@ export function UploadDialog({
               />
               <span>
                 <span className="block text-sm font-medium text-ink">{o.label}</span>
-                <span className="block text-xs text-gray-500">{o.desc}</span>
+                <span className="block text-xs text-gray-500">
+                  {noTranscript ? o.desc.replace(/ \+ raw( transcript)?/g, "") : o.desc}
+                </span>
                 <span className="mt-0.5 block text-[0.7rem] font-medium text-[#a85478]">
                   {o.needs}
                 </span>
@@ -351,6 +373,11 @@ export function UploadDialog({
                           onChange={() => toggleDoc(d.id)}
                         />
                         <span className="truncate">{d.filename ?? d.sha256.slice(0, 10)}</span>
+                        {!d.ai_readable && (
+                          <span className="shrink-0 text-[0.7rem] text-rose-700">
+                            (AI can't read this type — left out)
+                          </span>
+                        )}
                       </label>
                     ))}
                   </div>

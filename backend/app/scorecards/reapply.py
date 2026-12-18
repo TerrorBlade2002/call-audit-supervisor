@@ -25,7 +25,7 @@ import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -38,6 +38,7 @@ from app.models import (
     ScorecardItem,
 )
 from app.orchestration import queue
+from app.processing import NO_TRANSCRIPTION
 from app.scorecards import scoring
 from app.scorecards.audit import (
     NON_AUDITABLE_REASON,
@@ -49,6 +50,14 @@ from app.scorecards.audit import (
 )
 from app.scorecards.queries import AuditFilter, audit_conditions, call_conditions
 from app.scorecards.service import get_in_use, get_items
+
+
+def _can_rejudge(call: Call) -> bool:
+    """The AI can judge this call again: its media is still stored, and it has a transcript or
+    was audited from the recording alone (a process set to no transcription)."""
+    return call.media_purged_at is None and (
+        call.r2_transcript_uri is not None or call.transcription_model == NO_TRANSCRIPTION
+    )
 
 
 class NoScorecardInUse(Exception):
@@ -221,7 +230,7 @@ async def reapply(
         if recalculable[audit.scorecard_id]:
             result.rescored += 1
             to_recalculate.append(audit)
-        elif state == done and call.r2_transcript_uri and call.media_purged_at is None:
+        elif state == done and _can_rejudge(call):
             result.queued += 1
             result.queued_partial += int(carriable[audit.scorecard_id])
             to_queue.append(call.id)
@@ -240,7 +249,10 @@ async def reapply(
                     *call_conditions(f),
                     CallAudit.id.is_(None),
                     Job.state == done,
-                    Call.r2_transcript_uri.isnot(None),
+                    or_(
+                        Call.r2_transcript_uri.isnot(None),
+                        Call.transcription_model == NO_TRANSCRIPTION,
+                    ),
                     Call.media_purged_at.is_(None),
                 )
             )

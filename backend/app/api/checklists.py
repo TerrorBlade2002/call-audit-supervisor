@@ -92,7 +92,6 @@ async def create_checklist(
 ) -> ChecklistDetailOut:
     cl = await service.create_checklist(
         session, pid, name=body.name, items=[i.model_dump() for i in body.items],
-        requires_kb=body.requires_kb,
     )
     await record_audit(
         session, actor_id=ctx.user.id, action="checklist.create",
@@ -113,7 +112,6 @@ async def update_checklist(
     cl = await _get_checklist(session, pid, cid)
     updated = await service.update_checklist(
         session, cl, name=body.name, items=[i.model_dump() for i in body.items],
-        requires_kb=body.requires_kb,
     )
     await record_audit(
         session, actor_id=ctx.user.id, action="checklist.update",
@@ -358,7 +356,6 @@ async def export_checklist_json(
     cl = await _get_checklist(session, pid, cid)
     export = ChecklistExport(
         name=cl.name,
-        requires_kb=cl.requires_kb,
         items=[
             ChecklistItemIn.model_validate(it, from_attributes=True)
             for it in await service.get_items(session, cl.id)
@@ -406,6 +403,4 @@ async def import_checklist_json(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"{where}: {first.get('msg', 'invalid value')}",
         ) from exc
-    return ParsedChecklistOut(
-        name=export.name, items=export.items, requires_kb=export.requires_kb
-    )
+    return ParsedChecklistOut(name=export.name, items=export.items)

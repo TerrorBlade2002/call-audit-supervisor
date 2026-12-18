@@ -13,10 +13,13 @@ from typing import Any, Protocol
 from google.genai import types
 
 from app.config import RateLimitSettings
-from app.judge.client import JudgeItem, _checklist_lines, _transcript_text
+from app.judge.client import JudgeItem, _checklist_lines, transcript_block
 from app.judge.gemini import (
     AudioRef,
+    KnowledgeBase,
     audio_part,
+    kb_note,
+    kb_parts,
     response_schema_kwargs,
     translate_genai_error,
 )
@@ -39,12 +42,13 @@ class MergedGenerator(Protocol):
     async def evaluate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         items: list[JudgeItem],
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> MergedOut:
         ...
 
@@ -55,12 +59,13 @@ class StubMerged:
     async def evaluate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         items: list[JudgeItem],
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> MergedOut:
         verdicts = [
             ItemVerdict(
@@ -103,12 +108,13 @@ class GeminiMerged:
         self._retry = retry
         self._thinking = thinking_level
 
-    def _prompt(self, transcript: Transcript, items: list[JudgeItem], kb: str | None) -> str:
+    def _prompt(
+        self, transcript: Transcript | None, items: list[JudgeItem], kb: KnowledgeBase | None
+    ) -> str:
         checklist = _checklist_lines(items)
-        kb_block = f"KNOWLEDGE BASE (Everest operational documents):\n{kb}\n\n" if kb else ""
         return (
-            f"{kb_block}CHECKLIST + OPTIONS + GUIDANCE (echo each id exactly):\n{checklist}\n\n"
-            f"TRANSCRIPT (diarized; data to assess + audit):\n{_transcript_text(transcript)}\n\n"
+            f"{kb_note(kb)}CHECKLIST + OPTIONS + GUIDANCE (echo each id exactly):\n{checklist}\n\n"
+            f"{transcript_block(transcript, 'diarized; data to assess + audit')}"
             'Return JSON: {"feedback": {...}, "verdicts": [...]} as described — one verdict per '
             "checklist id."
         )
@@ -116,16 +122,18 @@ class GeminiMerged:
     async def evaluate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         items: list[JudgeItem],
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> MergedOut:
         parts: list[types.Part] = []
         if audio is not None:
             parts.append(audio_part(audio))
+        parts.extend(kb_parts(kb))
         parts.append(types.Part.from_text(text=self._prompt(transcript, items, kb)))
         # A custom (admin-authored) schema replaces the built-in one as the response contract;
         # its extra fields survive into model_passes (extra='allow') for the report template.
@@ -141,7 +149,7 @@ class GeminiMerged:
         async def _call() -> str:
             try:
                 resp = await self._client.aio.models.generate_content(
-                    model=self._model,
+                    model=model or self._model,
                     contents=[types.Content(role="user", parts=parts)],
                     config=config,
                 )

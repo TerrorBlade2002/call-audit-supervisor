@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.judge.scope import resolve_scoped
 from app.models import Agent, Call, ChecklistItem, Objection, Report, ReportItem, ReportTemplate
+from app.processing import NO_TRANSCRIPTION
 from app.reports.render import render_report_html
 from app.reports.template import TemplateError, build_context, render_template, validate_template
 from app.schemas import ReportItemOut, ReportObjectionOut, ReportOut
@@ -85,6 +86,11 @@ async def load_report(session: AsyncSession, report_id: uuid.UUID) -> ReportOut 
         narrative=report.narrative,
         items=items,
         objections=objections,
+        no_transcript=(
+            call is not None
+            and call.r2_transcript_uri is None
+            and call.transcription_model == NO_TRANSCRIPTION
+        ),
     )
 
 

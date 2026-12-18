@@ -117,6 +117,7 @@ class _RecordingStt:
         audio_url: str,
         redact_pii: bool | None = None,
         redact_pii_audio: bool = False,
+        speech_models: list[str] | None = None,
     ) -> str:
         self.submitted = {"redact_pii": redact_pii, "redact_pii_audio": redact_pii_audio}
         return "t-1"
@@ -209,7 +210,6 @@ async def test_an_off_portfolio_stores_an_unredacted_transcript(client: AsyncCli
                 stt=_RecordingStt(redacted=False),
                 storage=storage,
                 judge=None,
-                embedder=None,
                 routing_config=None,
             )
     assert storage.transcripts, "an OFF portfolio must not be blocked by the redaction guard"
@@ -230,7 +230,6 @@ async def test_a_redacting_portfolio_refuses_an_unredacted_transcript(
                 stt=_RecordingStt(redacted=False),
                 storage=storage,
                 judge=None,
-                embedder=None,
                 routing_config=None,
             )
     assert storage.transcripts == {}, "nothing may be written when the guard trips"

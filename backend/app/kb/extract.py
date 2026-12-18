@@ -1,18 +1,13 @@
-"""Extract plaintext from KB documents (PDF). Used to ground rubric distillation (§7.2)."""
+"""Content hashing for knowledge-base documents.
+
+Documents are attached to the AI as the original files, so nothing is extracted from them any
+more; the hash identifies a document's content (a replaced file gets a new hash, which is what
+makes the attacher upload it afresh).
+"""
 
 from __future__ import annotations
 
 import hashlib
-import io
-
-from pypdf import PdfReader
-
-
-def extract_pdf_text(data: bytes) -> tuple[str, int]:
-    """Return (plaintext, page_count) for a PDF byte string."""
-    reader = PdfReader(io.BytesIO(data))
-    text = "\n".join((page.extract_text() or "") for page in reader.pages)
-    return text, len(reader.pages)
 
 
 def sha256_hex(data: bytes | str) -> str:

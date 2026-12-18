@@ -47,12 +47,42 @@ class PortfolioOut(ORMModel):
     created_at: datetime
     my_role: str | None = None  # caller's role here: ADMIN / SUPERVISOR / AGENT / …
     pii_mode: str = "OFF"  # OFF | TRANSCRIPT | TRANSCRIPT_AND_RECORDING (admin-set)
+    transcription_model: str = "assemblyai-stt-3-7"  # admin-set; "none" = no transcript
+    ai_model: str = "gemini-4-hydrogen"  # admin-set Gemini model for every AI step
+
+
+PiiModeValue = Literal["OFF", "TRANSCRIPT", "TRANSCRIPT_AND_RECORDING"]
+TranscriptionValue = Literal["assemblyai-stt-3-7", "universal-2", "none"]
+AiModelValue = Literal["gemini-4-hydrogen", "gemini-3.8-flash"]
 
 
 class PiiModeUpdate(BaseModel):
     """Admin-set PII redaction level for a portfolio. Applies to calls processed afterwards."""
 
-    pii_mode: Literal["OFF", "TRANSCRIPT", "TRANSCRIPT_AND_RECORDING"]
+    pii_mode: PiiModeValue
+
+
+class PortfolioSettingsUpdate(BaseModel):
+    """Admin-set processing settings for a portfolio; omitted fields keep their value.
+    Each applies to calls processed after it is saved."""
+
+    pii_mode: PiiModeValue | None = None
+    transcription_model: TranscriptionValue | None = None
+    ai_model: AiModelValue | None = None
+
+
+class ChoiceOut(BaseModel):
+    value: str
+    label: str
+    description: str
+    default: bool = False
+
+
+class ProcessingChoicesOut(BaseModel):
+    """The options an admin can pick from, so the UI never hard-codes model names."""
+
+    transcription: list[ChoiceOut]
+    ai_models: list[ChoiceOut]
 
 
 class MemberAssign(BaseModel):
@@ -141,6 +171,10 @@ class CallOut(ORMModel):
     audit_hrd_total: int | None = None
     # True once retention has removed the recording + transcript (results are kept).
     media_purged: bool = False
+    # What processed the call: the speech model ("none" = audited from the recording with no
+    # transcript) and the Gemini model of the latest AI pass. None = not recorded (older call).
+    transcription_model: str | None = None
+    ai_model: str | None = None
 
 
 class CallRegisterResponse(BaseModel):
@@ -157,26 +191,30 @@ class UploadQuotaOut(BaseModel):
 
 
 # --- knowledge base (Phase 4) ---
-class KbPresignRequest(BaseModel):
-    files: list[PresignItemRequest] = Field(min_length=1, max_length=MAX_BATCH)
-
-
-class DocumentRegisterItem(BaseModel):
-    key: str = Field(min_length=1)
-    sha256: str = Field(min_length=64, max_length=64)
-    page_count: int | None = Field(default=None, ge=0, le=120)  # NFR1: <=120 pages
-
-
-class DocumentRegisterRequest(BaseModel):
-    items: list[DocumentRegisterItem] = Field(min_length=1, max_length=MAX_BATCH)
-
-
 class DocumentOut(ORMModel):
     id: uuid.UUID
     filename: str | None = None
     page_count: int | None
     sha256: str
     created_at: datetime
+    kind: str | None = None  # "PDF", "Word", ... (None = a type the AI cannot read)
+    # False only for documents added before upload checks existed whose type the AI cannot
+    # read; they are left out of every request until replaced.
+    ai_readable: bool = True
+
+
+class KbRejectedOut(BaseModel):
+    filename: str
+    reason: str
+
+
+class KbUploadOut(BaseModel):
+    """Per-file outcome of a knowledge-base upload: what was added, what was refused and why,
+    and any file that was added but could not be double-checked by the AI."""
+
+    added: list[DocumentOut]
+    rejected: list[KbRejectedOut]
+    warnings: list[str] = []
 
 
 # --- checklist builder (Phase 4) ---
@@ -208,7 +246,6 @@ class ChecklistItemOut(ORMModel):
 class ChecklistCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     items: list[ChecklistItemIn] = Field(min_length=1)
-    requires_kb: bool = True  # call the KB when filling this checklist (§7.2)
 
 
 class ChecklistUpdate(ChecklistCreate):
@@ -226,7 +263,6 @@ class ChecklistOut(ORMModel):
     is_default: bool
     version: int
     status: str
-    requires_kb: bool = True
     created_at: datetime
     updated_at: datetime | None = None
 
@@ -240,8 +276,6 @@ class ParsedChecklistOut(BaseModel):
 
     name: str | None = None
     items: list[ChecklistItemIn]
-    # Only the JSON format carries this; None means "leave the builder's current setting alone".
-    requires_kb: bool | None = None
 
 
 class ChecklistExport(BaseModel):
@@ -253,19 +287,10 @@ class ChecklistExport(BaseModel):
     """
 
     name: str
-    requires_kb: bool = True
     items: list[ChecklistItemIn] = Field(min_length=1)
 
 
-# --- objection clustering (Phase 5) ---
-class ObjectionClusterOut(BaseModel):
-    representative_text: str
-    count: int
-    cleared_count: int
-    never_cleared: bool
-    examples: list[str]
-
-
+# --- objection log ---
 class ObjectionLogOut(BaseModel):
     """One objection-log row — call id, agent, handled (pass/fail), upload time, and text."""
 
@@ -446,6 +471,9 @@ class ReportOut(BaseModel):
     narrative: dict[str, object] | None   # generated eagerly by the 3-agent pipeline
     items: list[ReportItemOut]
     objections: list[ReportObjectionOut]
+    # True when the call was audited straight from the recording (process set to no
+    # transcription): there is no transcript to download.
+    no_transcript: bool = False
 
 
 class NoteUpdate(BaseModel):

@@ -68,7 +68,6 @@ async def create_checklist(
     *,
     name: str,
     items: list[dict[str, Any]],
-    requires_kb: bool = True,
 ) -> Checklist:
     checklist = Checklist(
         portfolio_id=portfolio_id,
@@ -77,7 +76,6 @@ async def create_checklist(
         is_default=False,
         version=1,
         status="active",
-        requires_kb=requires_kb,
     )
     session.add(checklist)
     await session.flush()
@@ -97,13 +95,10 @@ async def update_checklist(
     *,
     name: str,
     items: list[dict[str, Any]],
-    requires_kb: bool | None = None,
 ) -> Checklist:
     """Edit in place if unused; otherwise publish a new immutable version."""
-    keep_kb = checklist.requires_kb if requires_kb is None else requires_kb
     if not await is_used_by_report(session, checklist.id):
         checklist.name = name
-        checklist.requires_kb = keep_kb
         # Replace items wholesale (the builder sends the full desired state).
         await session.execute(
             delete(ChecklistItem).where(ChecklistItem.checklist_id == checklist.id)
@@ -121,7 +116,6 @@ async def update_checklist(
         is_default=checklist.is_default,
         version=checklist.version + 1,
         status="active",
-        requires_kb=keep_kb,
     )
     session.add(new_version)
     await session.flush()

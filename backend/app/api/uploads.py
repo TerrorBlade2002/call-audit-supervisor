@@ -23,6 +23,7 @@ from app.config import settings
 from app.db import get_session
 from app.judge.options import ProcessingOption
 from app.models import Agent
+from app.processing import get_processing_settings
 from app.rbac import Action
 from app.schemas import CallRegisterResponse, PresignItem, PresignRequest, PresignResponse
 from app.scorecards.service import get_in_use
@@ -148,6 +149,16 @@ async def upload_recordings(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="No QA scorecard is switched on for this process. Create one (or switch "
             "one on) in the Scorecard builder first.",
+        )
+    # Same for a transcript-only upload on a process that makes no transcript.
+    if parsed_option is ProcessingOption.RAW_ONLY and not (
+        await get_processing_settings(session, pid)
+    ).transcribes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This process is set to make no transcript, so 'Raw transcript only' has "
+            "nothing to produce. Choose another option, or switch transcription on in the "
+            "process settings.",
         )
     if len(files) > MAX_UPLOAD_FILES:
         raise HTTPException(

@@ -401,6 +401,7 @@ class InsightAnswerer(Protocol):
         scope: str,
         history: list[dict[str, str]],
         system_prompt: str | None = None,
+        model: str | None = None,
     ) -> str:
         ...
 
@@ -416,6 +417,7 @@ class StubAnswerer:
         scope: str,
         history: list[dict[str, str]],
         system_prompt: str | None = None,
+        model: str | None = None,
     ) -> str:
         calls = digest.count("CALL | ")
         return (
@@ -443,6 +445,7 @@ class GeminiAnswerer:
         scope: str,
         history: list[dict[str, str]],
         system_prompt: str | None = None,
+        model: str | None = None,
     ) -> str:
         contents: list[types.Content] = [
             types.Content(
@@ -477,7 +480,7 @@ class GeminiAnswerer:
         async def _call() -> str:
             try:
                 resp = await self._client.aio.models.generate_content(
-                    model=self._model, contents=contents, config=config
+                    model=model or self._model, contents=contents, config=config
                 )
             except Exception as exc:  # noqa: BLE001 — translated to retry taxonomy
                 raise translate_genai_error(exc) from exc

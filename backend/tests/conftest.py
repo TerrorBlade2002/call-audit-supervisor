@@ -120,7 +120,6 @@ _MUTABLE_TABLES = "users, portfolios"
 
 async def _setup_schema(engine) -> None:
     async with engine.begin() as conn:
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
         await conn.run_sync(Base.metadata.create_all)
         await conn.execute(text(_SEED_ROLES))
         await conn.execute(text(f"TRUNCATE {_MUTABLE_TABLES} RESTART IDENTITY CASCADE"))

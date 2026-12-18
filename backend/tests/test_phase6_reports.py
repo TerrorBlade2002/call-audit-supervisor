@@ -12,7 +12,6 @@ from httpx import AsyncClient
 import app.api.reports as reports_api
 from app.checklists.service import create_default_checklist
 from app.db import session_scope
-from app.judge.embeddings import StubEmbedder
 from app.judge.merged import StubMerged
 from app.judge.narrative import StubNarrative
 from app.judge.options import ProcessingOption
@@ -63,7 +62,7 @@ async def _seed_report(fake: FakeStorage) -> tuple[uuid.UUID, uuid.UUID]:
         report_id = await judge_call(
             s, call_id=c.id, portfolio_id=p.id, transcript=_TRANSCRIPT,
             option=ProcessingOption.FULL, merged_gen=StubMerged(),
-            rewriter_gen=StubNarrative(), embedder=StubEmbedder(), routing_config=_CFG,
+            rewriter_gen=StubNarrative(), routing_config=_CFG,
         )
     return p.id, report_id
 
@@ -134,7 +133,7 @@ async def test_agent_name_override_persists_and_survives_reprocessing(
         new_report_id = await judge_call(
             s, call_id=call_id, portfolio_id=pid, transcript=_TRANSCRIPT,
             option=ProcessingOption.FULL, merged_gen=StubMerged(),
-            rewriter_gen=StubNarrative(), embedder=StubEmbedder(), routing_config=_CFG,
+            rewriter_gen=StubNarrative(), routing_config=_CFG,
         )
     reproc = (await client.get(f"/reports/{new_report_id}", headers=_auth(admin))).json()
     assert reproc["agent_name"] == "Jane Auditor"  # durable across re-judge
@@ -157,7 +156,7 @@ async def test_checklist_delete_is_admin_only_and_soft(
         f"/portfolios/{pid}/checklists",
         headers=_auth(admin),
         json={
-            "name": "Custom CL", "requires_kb": False,
+            "name": "Custom CL",
             "items": [{"section": "A", "text": "X", "answer_type": "CHOICE",
                        "options": ["Yes", "No"], "is_subjective": False, "risk": "NORMAL",
                        "guidance": ""}],

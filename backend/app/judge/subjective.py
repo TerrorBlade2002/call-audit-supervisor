@@ -13,9 +13,13 @@ from typing import Any, Protocol
 from google.genai import types
 
 from app.config import RateLimitSettings
+from app.judge.client import transcript_block
 from app.judge.gemini import (
     AudioRef,
+    KnowledgeBase,
     audio_part,
+    kb_note,
+    kb_parts,
     response_schema_kwargs,
     translate_genai_error,
 )
@@ -34,23 +38,16 @@ def _system(body: str | None) -> str:
     return (body or FEEDBACK_AGENT_PROMPT) + FEEDBACK_OUTPUT_DIRECTIVE + IMPARTIALITY_DIRECTIVE
 
 
-def _transcript_text(transcript: Transcript) -> str:
-    if transcript.utterances:
-        return "\n".join(
-            f"[{u.speaker} @ {u.start_sec:.0f}s] {u.text}" for u in transcript.utterances
-        )
-    return transcript.text
-
-
 class SubjectiveGenerator(Protocol):
     async def generate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         ...
 
@@ -61,11 +58,12 @@ class StubSubjective:
     async def generate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         return {
             "agent_name": None,
@@ -91,14 +89,12 @@ class GeminiSubjective:
         self._retry = retry
         self._thinking = thinking_level
 
-    def _prompt(self, transcript: Transcript, kb: str | None) -> str:
-        kb_block = (
-            f"KNOWLEDGE BASE (Everest operational documents):\n{kb}\n\n" if kb else ""
-        )
+    def _prompt(self, transcript: Transcript | None, kb: KnowledgeBase | None) -> str:
         return (
-            f"{kb_block}"
-            f"TRANSCRIPT (diarized; data to assess):\n{_transcript_text(transcript)}\n\n"
-            "Listen to the audio, read the transcript, and cross-reference the knowledge base, "
+            f"{kb_note(kb)}"
+            f"{transcript_block(transcript, 'diarized; data to assess')}"
+            "Listen to the audio, read the transcript (if any), and cross-reference the "
+            "knowledge base, "
             "then return the FEEDBACK JSON described (agent_name, summary, coaching, compliance, "
             "feedback, objections)."
         )
@@ -106,15 +102,17 @@ class GeminiSubjective:
     async def generate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> dict[str, Any]:
         parts: list[types.Part] = []
         if audio is not None:
             parts.append(audio_part(audio))
+        parts.extend(kb_parts(kb))
         parts.append(types.Part.from_text(text=self._prompt(transcript, kb)))
         schema_kw = response_schema_kwargs(FeedbackOut, schema_override)
         config = types.GenerateContentConfig(
@@ -128,7 +126,7 @@ class GeminiSubjective:
         async def _call() -> str:
             try:
                 resp = await self._client.aio.models.generate_content(
-                    model=self._model,
+                    model=model or self._model,
                     contents=[types.Content(role="user", parts=parts)],
                     config=config,
                 )

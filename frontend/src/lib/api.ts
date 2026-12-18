@@ -11,7 +11,28 @@ export interface Portfolio {
   my_role: string | null; // caller's role here: ADMIN / SUPERVISOR / AGENT
   /** Admin-set redaction level. Applies to calls processed after it is changed. */
   pii_mode: PiiMode;
+  /** Admin-set speech model; "none" = no transcript, the AI listens to the recording. */
+  transcription_model: string;
+  /** Admin-set Gemini model used for every AI step of this process. */
+  ai_model: string;
 }
+export interface ProcessingChoice {
+  value: string;
+  label: string;
+  description: string;
+  default: boolean;
+}
+export interface ProcessingChoices {
+  transcription: ProcessingChoice[];
+  ai_models: ProcessingChoice[];
+}
+export interface PortfolioSettings {
+  pii_mode?: PiiMode;
+  transcription_model?: string;
+  ai_model?: string;
+}
+/** The transcription choice meaning "no transcript: the AI audits the recording directly". */
+export const NO_TRANSCRIPTION = "none";
 export interface Agent {
   id: string;
   portfolio_id: string;
@@ -40,6 +61,9 @@ export interface Call {
   audit_hrd_total: number | null;
   /** Recording + transcript removed by retention (results are kept). */
   media_purged: boolean;
+  /** What processed the call ("none" = audited from the recording). null = older call. */
+  transcription_model?: string | null;
+  ai_model?: string | null;
 }
 export interface ReportItem {
   id: string;
@@ -77,6 +101,8 @@ export interface Report {
   narrative: Record<string, unknown> | null;
   items: ReportItem[];
   objections: ReportObjection[];
+  /** Audited straight from the recording (no transcription): nothing to download. */
+  no_transcript?: boolean;
 }
 export interface PresignItem {
   filename: string;
@@ -88,14 +114,6 @@ export interface PresignResponse {
   expires_in: number;
   uploads: PresignItem[];
 }
-export interface ObjectionCluster {
-  representative_text: string;
-  count: number;
-  cleared_count: number;
-  never_cleared: boolean;
-  examples: string[];
-}
-
 export interface ChecklistItemModel {
   id?: string;
   section: string;
@@ -114,7 +132,6 @@ export interface ChecklistSummary {
   is_default: boolean;
   version: number;
   status: string;
-  requires_kb: boolean;
   updated_at: string | null;
 }
 export interface KbDocument {
@@ -123,6 +140,17 @@ export interface KbDocument {
   page_count: number | null;
   sha256: string;
   created_at: string;
+  /** "PDF", "Word", "Excel", ... — null for a type the AI cannot read. */
+  kind: string | null;
+  /** false = added before upload checks existed and of a type the AI can't read: left out
+   *  of every request until it is replaced. */
+  ai_readable: boolean;
+}
+/** Per-file outcome of a knowledge-base upload. */
+export interface KbUploadResult {
+  added: KbDocument[];
+  rejected: { filename: string; reason: string }[];
+  warnings: string[];
 }
 export interface ActivityEntry {
   actor: string;
@@ -692,6 +720,14 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ pii_mode }),
     }),
+  // Super-admin only: PII level, transcription model and AI model. Omitted fields are kept;
+  // each applies to calls processed afterwards. 409 = a combination that cannot work.
+  updatePortfolioSettings: (pid: string, settings: PortfolioSettings) =>
+    req<Portfolio>(`/portfolios/${pid}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify(settings),
+    }),
+  processingChoices: () => req<ProcessingChoices>("/processing-choices"),
   // Per-portfolio user accounts (super admin).
   listPortfolioUsers: (pid: string) => req<PortfolioUser[]>(`/portfolios/${pid}/users`),
   createPortfolioUser: (pid: string, email: string, password: string, role: string) =>
@@ -828,33 +864,20 @@ export const api = {
   downloadReportTranscript: (reportId: string) =>
     downloadBlob(`/reports/${reportId}/transcript.txt`, "transcript.txt"),
 
-  objections: (pid: string) => req<ObjectionCluster[]>(`/portfolios/${pid}/objections`),
-
   listChecklists: (pid: string) => req<ChecklistSummary[]>(`/portfolios/${pid}/checklists`),
   getChecklist: (pid: string, cid: string) =>
     req<ChecklistDetail>(`/portfolios/${pid}/checklists/${cid}`),
   // Create a brand-new checklist in a portfolio (does NOT overwrite the default). Used by the
   // "Add new checklist" flow, fanned out across the selected portfolios.
-  createChecklist: (
-    pid: string,
-    name: string,
-    items: ChecklistItemModel[],
-    requiresKb: boolean,
-  ) =>
+  createChecklist: (pid: string, name: string, items: ChecklistItemModel[]) =>
     req<ChecklistDetail>(`/portfolios/${pid}/checklists`, {
       method: "POST",
-      body: JSON.stringify({ name, items, requires_kb: requiresKb }),
+      body: JSON.stringify({ name, items }),
     }),
-  updateChecklist: (
-    pid: string,
-    cid: string,
-    name: string,
-    items: ChecklistItemModel[],
-    requiresKb: boolean,
-  ) =>
+  updateChecklist: (pid: string, cid: string, name: string, items: ChecklistItemModel[]) =>
     req<ChecklistDetail>(`/portfolios/${pid}/checklists/${cid}`, {
       method: "PUT",
-      body: JSON.stringify({ name, items, requires_kb: requiresKb }),
+      body: JSON.stringify({ name, items }),
     }),
   // Rename this portfolio's checklist (local — other portfolios' copies are untouched).
   renameChecklist: (pid: string, cid: string, name: string) =>
@@ -921,7 +944,7 @@ export const api = {
   importChecklistJson: async (
     pid: string,
     file: File,
-  ): Promise<{ name: string | null; items: ChecklistItemModel[]; requires_kb: boolean | null }> => {
+  ): Promise<{ name: string | null; items: ChecklistItemModel[] }> => {
     const form = new FormData();
     form.append("file", file, file.name);
     const token = useAuth.getState().token;
@@ -931,11 +954,7 @@ export const api = {
       body: form,
     });
     if (!resp.ok) throw new ApiError(resp.status, (await resp.text()) || resp.statusText);
-    return (await resp.json()) as {
-      name: string | null;
-      items: ChecklistItemModel[];
-      requires_kb: boolean | null;
-    };
+    return (await resp.json()) as { name: string | null; items: ChecklistItemModel[] };
   },
 
   // Knowledge base (supervisor/super-admin only — gated server-side by KB_MANAGE)
@@ -950,7 +969,7 @@ export const api = {
       body: form,
     });
     if (!resp.ok) throw new ApiError(resp.status, (await resp.text()) || resp.statusText);
-    return (await resp.json()) as KbDocument[];
+    return (await resp.json()) as KbUploadResult;
   },
   deleteKb: (pid: string, docId: string) =>
     req<void>(`/portfolios/${pid}/kb/${docId}`, { method: "DELETE" }),

@@ -12,9 +12,9 @@ Two provider constraints shape everything here:
 1. ``redact_pii: true`` on its own redacts **nothing** — at least one policy must be listed
    in ``redact_pii_policies``. That is why the policy set below is explicit and exhaustive
    rather than a flag.
-2. Redaction is only supported on the Universal speech models, so the model is pinned in
-   config instead of relying on the account default (which the provider documents as
-   varying between free and paid tiers).
+2. Redaction needs a speech model that supports it. Both models a portfolio can choose
+   (AssemblyAI STT-3.7 and Universal-2) do, and the model is always named in the request
+   rather than left to the account default (which the provider changes over time).
 
 Substitution uses ``entity_name`` (``[PERSON_NAME]``) rather than ``hash`` (``####``) on
 purpose: the judge still has to grade *"did the collector identify the company?"*, and a
@@ -133,10 +133,10 @@ DEFAULT_PII_POLICIES: tuple[str, ...] = _IDENTITY + _CONTACT + _FINANCIAL + _IDE
 #: Substitution style. ``entity_name`` -> "[PERSON_NAME]"; ``hash`` -> "####".
 DEFAULT_PII_SUB = "entity_name"
 
-#: Speech models, in priority order. Pinned rather than defaulted because PII redaction is
-#: only supported on the Universal models and the provider's own default is documented as
-#: differing between account tiers.
-DEFAULT_SPEECH_MODELS: tuple[str, ...] = ("universal-3-pro", "universal-2")
+#: Speech models, in priority order, used only when a request does not name its own: each
+#: call now sends its portfolio's choice (see app.processing). STT-3.7 handles every language
+#: it supports and Universal-2 only the rest; both support PII redaction (checked live).
+DEFAULT_SPEECH_MODELS: tuple[str, ...] = ("assemblyai-stt-3-7", "universal-2")
 
 
 def parse_csv_setting(raw: str, fallback: tuple[str, ...]) -> list[str]:

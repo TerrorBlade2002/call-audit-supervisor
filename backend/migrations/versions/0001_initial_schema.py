@@ -1,4 +1,4 @@
-"""initial schema (§9) + pgvector + queue indexes
+"""initial schema (§9) + queue indexes
 
 Revision ID: 0001
 Revises:
@@ -16,8 +16,8 @@ depends_on = None
 
 
 def upgrade() -> None:
-    # pgvector for objection clustering (§7.5). gen_random_uuid() is core in PG13+.
-    op.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    # gen_random_uuid() is core in PG13+. (The pgvector extension and the objection-embedding
+    # index that used to be created here were removed with the embeddings in 0017.)
 
     # Baseline: create every table from the ORM metadata (single source of truth).
     bind = op.get_bind()
@@ -29,14 +29,6 @@ def upgrade() -> None:
         CREATE INDEX IF NOT EXISTS ix_jobs_claimable
         ON jobs (state, next_attempt_at)
         WHERE state IN ('PENDING_TRANSCRIPTION', 'PENDING_JUDGE')
-        """
-    )
-
-    # ANN index for objection clustering (cosine). HNSW = good recall, no training.
-    op.execute(
-        """
-        CREATE INDEX IF NOT EXISTS ix_objections_embedding
-        ON objections USING hnsw (embedding vector_cosine_ops)
         """
     )
 

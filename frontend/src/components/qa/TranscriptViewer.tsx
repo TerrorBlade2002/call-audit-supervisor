@@ -76,7 +76,7 @@ export function TranscriptViewer({
         ? "The transcript was removed under the retention policy. The audit and its score are kept."
         : error.status === 403
           ? "You do not have access to transcripts."
-          : "No transcript is stored for this call."
+          : noTranscriptReason(error)
       : error
         ? "Could not load the transcript."
         : null;
@@ -209,4 +209,15 @@ export function TranscriptViewer({
       </aside>
     </div>
   );
+}
+
+/** A call audited straight from the recording has no transcript by design; say so. */
+function noTranscriptReason(error: ApiError): string {
+  try {
+    const detail = String(JSON.parse(error.message).detail ?? "");
+    if (detail && detail !== "no transcript") return detail;
+  } catch {
+    // not JSON: fall through to the generic message
+  }
+  return "No transcript is stored for this call.";
 }

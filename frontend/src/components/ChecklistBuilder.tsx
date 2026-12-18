@@ -45,7 +45,6 @@ export function ChecklistBuilder({
   const jsonInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [items, setItems] = useState<ChecklistItemModel[]>([]);
-  const [requiresKb, setRequiresKb] = useState(true);
   // The existing checklist being edited (versioned on save). null while authoring a brand-new one.
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [newMode, setNewMode] = useState(false);
@@ -82,7 +81,6 @@ export function ChecklistBuilder({
     if (detail && !newMode) {
       setName(detail.name);
       setItems(detail.items.map((i) => ({ ...i })));
-      setRequiresKb(detail.requires_kb);
     }
   }, [detail, newMode]);
 
@@ -92,7 +90,6 @@ export function ChecklistBuilder({
     setSelectedId(null);
     setName(base ? `${base.name} (copy)` : "New checklist");
     setItems((base?.items ?? []).map((i) => ({ ...i, id: undefined })));
-    setRequiresKb(base?.requires_kb ?? true);
     setTargets(new Set([portfolioId]));
     setMsg(null);
   };
@@ -108,7 +105,7 @@ export function ChecklistBuilder({
       if (newMode) {
         const ids = [...targets];
         const results = await Promise.allSettled(
-          ids.map((pid) => api.createChecklist(pid, name, items, requiresKb)),
+          ids.map((pid) => api.createChecklist(pid, name, items)),
         );
         const ok = ids.filter((_, i) => results[i].status === "fulfilled");
         const failed = ids.filter((_, i) => results[i].status === "rejected");
@@ -119,7 +116,7 @@ export function ChecklistBuilder({
             : null;
         return { mode: "create" as const, ok, failed, createdHere };
       }
-      const d = await api.updateChecklist(portfolioId, selectedId!, name, items, requiresKb);
+      const d = await api.updateChecklist(portfolioId, selectedId!, name, items);
       return { mode: "update" as const, version: d.version, id: d.id };
     },
     onSuccess: (res) => {
@@ -209,7 +206,6 @@ export function ChecklistBuilder({
       setNewMode(true);
       setSelectedId(null);
       if (parsed.name) setName(parsed.name);
-      if (parsed.requires_kb !== null) setRequiresKb(parsed.requires_kb);
       setItems(parsed.items.map((i) => ({ ...i, id: undefined })));
       pushToast(
         `Loaded ${parsed.items.length} item(s) from ${file.name} — review, pick the portfolio(s), then Create checklist.`,
@@ -396,23 +392,6 @@ export function ChecklistBuilder({
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-      </label>
-
-      <label className="mt-3 flex items-start gap-2 rounded-lg border border-gray-200 bg-gray-50/70 p-3 text-sm">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={requiresKb}
-          onChange={(e) => setRequiresKb(e.target.checked)}
-        />
-        <span>
-          <span className="font-medium text-ink">Use the Knowledge Base to fill this checklist</span>
-          <span className="block text-xs text-gray-500">
-            On = the knowledge base is given to the checklist judge to ground its verdicts. Off =
-            answer from the model's own knowledge (no KB — leaner & cheaper). Turn off for generic
-            checklists that don't need Everest's specific SOP.
-          </span>
-        </span>
       </label>
 
       <div className="mt-4 space-y-3">

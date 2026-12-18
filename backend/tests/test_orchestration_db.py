@@ -17,7 +17,6 @@ from app.checklists.service import create_default_checklist
 from app.config import RateLimitSettings, get_settings
 from app.db import session_scope
 from app.judge.client import StubJudge
-from app.judge.embeddings import StubEmbedder
 from app.judge.merged import StubMerged
 from app.judge.narrative import StubNarrative
 from app.judge.subjective import StubSubjective
@@ -72,7 +71,6 @@ def _deps(*, stt=None, judge=None, ratelimit: RateLimitSettings | None = None) -
         make_daily_cap=default_make_daily_cap(settings),
         stt=stt or StubStt(),
         judge=judge or StubJudge(),
-        embedder=StubEmbedder(),
         storage=FakeStorage(),
         merged=StubMerged(),
         subjective=StubSubjective(),

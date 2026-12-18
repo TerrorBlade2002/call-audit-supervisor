@@ -16,7 +16,6 @@ import structlog
 
 from app.config import settings
 from app.judge.client import GeminiJudge, JudgeClient, StubJudge
-from app.judge.embeddings import Embedder, GeminiEmbedder, StubEmbedder
 from app.judge.gemini import AudioUploader, GeminiFileUploader, build_gemini_client
 from app.judge.merged import GeminiMerged, MergedGenerator, StubMerged
 from app.judge.narrative import GeminiNarrative, NarrativeGenerator, StubNarrative
@@ -137,17 +136,6 @@ def _build_audio_uploader(gclient: object) -> AudioUploader | None:
     )
 
 
-def _build_embedder(http: httpx.AsyncClient) -> Embedder:
-    if not settings.gemini_api_key:
-        return StubEmbedder()
-    return GeminiEmbedder(
-        api_key=settings.gemini_api_key,
-        model=settings.gemini_embedding_model,
-        retry=settings.ratelimit,
-        client=http,
-    )
-
-
 def build_deps(http: httpx.AsyncClient) -> EngineDeps:
     """Assemble engine dependencies. Real Gemini/AssemblyAI when keys are set, else stubs."""
     storage: StorageService = build_storage(settings)
@@ -158,7 +146,6 @@ def build_deps(http: httpx.AsyncClient) -> EngineDeps:
         make_daily_cap=default_make_daily_cap(settings),
         stt=_build_stt(http),  # type: ignore[arg-type]
         judge=_build_judge(gclient),
-        embedder=_build_embedder(http),
         storage=storage,
         notifier=PgNotifier(),
         merged=_build_merged(gclient),

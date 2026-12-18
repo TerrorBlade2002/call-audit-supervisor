@@ -350,4 +350,6 @@ def _to_call_out(
         audit_hrd_failed=audit.hrd_failed if audit is not None else None,
         audit_hrd_total=audit.hrd_total if audit is not None else None,
         media_purged=call.media_purged_at is not None,
+        transcription_model=call.transcription_model,
+        ai_model=call.ai_model,
     )

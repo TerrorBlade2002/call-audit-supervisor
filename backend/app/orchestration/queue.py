@@ -133,6 +133,16 @@ async def park(session: AsyncSession, job_id: uuid.UUID, transcript_id: str) -> 
     )
 
 
+async def skip_transcription(session: AsyncSession, job_id: uuid.UUID) -> None:
+    """No transcription for this portfolio → straight to PENDING_JUDGE (audio-only)."""
+    await _set(
+        session,
+        job_id,
+        "state = :state, attempts = 0, next_attempt_at = now(), last_error = NULL",
+        {"state": JobState.PENDING_JUDGE.value},
+    )
+
+
 async def complete(session: AsyncSession, job_id: uuid.UUID) -> None:
     await _set(
         session, job_id, "state = :state, last_error = NULL", {"state": JobState.DONE.value}

@@ -11,7 +11,6 @@ from sqlalchemy import select
 from app.checklists.service import create_default_checklist
 from app.db import session_scope
 from app.judge.client import StubJudge
-from app.judge.embeddings import StubEmbedder
 from app.judge.options import ProcessingOption
 from app.judge.routing import RoutingConfig
 from app.judge.service import judge_call
@@ -52,7 +51,7 @@ async def _seed_verified_report(pid: uuid.UUID, verifier_id: uuid.UUID, judgemen
         report_id = await judge_call(
             s, call_id=c.id, portfolio_id=pid, transcript=_TRANSCRIPT,
             option=ProcessingOption.CHECKLIST_ONLY,
-            judge=StubJudge(), embedder=StubEmbedder(), routing_config=_CFG,
+            judge=StubJudge(), routing_config=_CFG,
         )
         s.add(Verification(report_id=report_id, verifier_id=verifier_id, judgement=judgement))
 

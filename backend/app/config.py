@@ -153,17 +153,19 @@ class Settings(BaseSettings):
     # §14.3 cost lever: it keeps the multimodal audio input, structured outputs and thinking
     # the agents rely on, at a fraction of Pro's per-token price. It is also STABLE, where
     # gemini-3.1-pro-preview was a preview model with no deprecation guarantee.
+    # Fallback model only: every call and Ask AI question uses its PORTFOLIO's model (an admin
+    # setting, see app.processing). This is used where no portfolio applies.
     gemini_model_primary: str = Field(
-        default="gemini-3.6-flash", alias="GEMINI_MODEL_PRIMARY"
-    )
-    gemini_embedding_model: str = Field(
-        default="gemini-embedding-001", alias="GEMINI_EMBEDDING_MODEL"
+        default="gemini-4-hydrogen", alias="GEMINI_MODEL_PRIMARY"
     )
     # Gemini Files API for judge audio: upload the recording once per job and reference it
     # in every agent call, instead of re-sending inline bytes (which also hit the Developer
     # API's ~20 MB request ceiling on long calls). Falls back to inline bytes per job if an
     # upload fails, so turning this off (or an outage) reverts to the old behavior exactly.
     gemini_use_files_api: bool = Field(default=True, alias="GEMINI_USE_FILES_API")
+    # Before a knowledge-base document is saved, show it once to the portfolio's AI model and
+    # refuse it if the model cannot read it. Off = file checks only (type, size, damage).
+    kb_ai_read_check: bool = Field(default=True, alias="KB_AI_READ_CHECK")
     gemini_file_poll_seconds: float = Field(default=2.0, alias="GEMINI_FILE_POLL_SECONDS")
     gemini_file_timeout_seconds: float = Field(
         default=120.0, alias="GEMINI_FILE_TIMEOUT_SECONDS"

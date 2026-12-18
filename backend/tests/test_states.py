@@ -29,12 +29,13 @@ def test_legal_transitions() -> None:
     assert states.can_transition(JobState.PENDING_JUDGE, JobState.DONE)
     assert states.can_transition(JobState.PENDING_TRANSCRIPTION, JobState.FAILED)
     assert states.can_transition(JobState.PENDING_JUDGE, JobState.FAILED)
+    # A process set to no transcription goes straight to the AI, which listens to the call.
+    assert states.can_transition(JobState.PENDING_TRANSCRIPTION, JobState.PENDING_JUDGE)
 
 
 def test_illegal_transitions_rejected() -> None:
     # Can't skip transcription straight to DONE, or resurrect a terminal state.
     assert not states.can_transition(JobState.PENDING_TRANSCRIPTION, JobState.DONE)
-    assert not states.can_transition(JobState.PENDING_TRANSCRIPTION, JobState.PENDING_JUDGE)
     assert not states.can_transition(JobState.DONE, JobState.PENDING_JUDGE)
     with pytest.raises(ValueError):
         states.assert_transition(JobState.PENDING_TRANSCRIPTION, JobState.DONE)

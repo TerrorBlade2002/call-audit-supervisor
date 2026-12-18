@@ -26,7 +26,6 @@ from app.checklists.service import create_default_checklist
 from app.config import get_settings
 from app.db import session_scope
 from app.judge.client import StubJudge
-from app.judge.embeddings import StubEmbedder
 from app.judge.gemini import AudioRef
 from app.judge.merged import StubMerged
 from app.judge.narrative import StubNarrative
@@ -237,16 +236,21 @@ class _FixedAuditor:
     async def audit(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         items: list[AuditItem],
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: object = None,
         system_prompt: str | None = None,
         process_brief: str | None = None,
         call_types: list[tuple[str, str]] | None = None,
+        model: str | None = None,
     ) -> QuickAuditOut:
         self.seen = items
         self.calls += 1
+        self.transcript = transcript
+        self.audio = audio
+        self.kb = kb
+        self.model = model
         self.system_prompt = system_prompt
         self.process_brief = process_brief
         self.call_types = call_types
@@ -294,7 +298,6 @@ async def _run(
             stt=None,  # type: ignore[arg-type]
             storage=storage,
             judge=StubJudge(),
-            embedder=StubEmbedder(),
             routing_config=_CFG,
             merged=StubMerged() if full else None,
             rewriter=StubNarrative() if full else None,
@@ -729,8 +732,10 @@ async def test_ask_gives_the_model_exact_figures_instead_of_letting_it_count(
             scope: str,
             history: list[dict[str, str]],
             system_prompt: str | None = None,
+            model: str | None = None,
         ) -> str:
             seen["digest"] = digest
+            seen["model"] = model or ""
             return "ok"
 
     monkeypatch.setattr(insights_api, "_answerer", _Capture())
@@ -768,8 +773,10 @@ def _capture_ask(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
             scope: str,
             history: list[dict[str, str]],
             system_prompt: str | None = None,
+            model: str | None = None,
         ) -> str:
             seen["digest"] = digest
+            seen["model"] = model or ""
             return "ok"
 
     monkeypatch.setattr(insights_api, "_answerer", _Capture())
@@ -1218,7 +1225,6 @@ async def test_a_reaudit_that_cannot_finish_leaves_the_call_done(client: AsyncCl
         make_daily_cap=default_make_daily_cap(settings),
         stt=StubStt(),
         judge=StubJudge(),
-        embedder=StubEmbedder(),
         storage=FakeStorage(),
         quick_auditor=None,  # the audit agent is unavailable: a fatal error for this step
     )

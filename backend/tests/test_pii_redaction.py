@@ -62,6 +62,31 @@ async def test_submit_pins_models_that_support_redaction() -> None:
     assert seen["speech_models"] == list(DEFAULT_SPEECH_MODELS)
 
 
+async def test_one_diarized_stream_is_requested_never_multichannel() -> None:
+    """Multichannel bills per channel and splits the call by channel; we diarize instead."""
+    transport, seen = _capture()
+    await _client(transport).submit(
+        call_id=uuid.uuid4(), audio_url="https://r2/x.mp3", speech_models=["universal-2"]
+    )
+    assert "multichannel" not in seen
+    assert seen["speaker_labels"] is True
+    assert seen["speech_models"] == ["universal-2"], "the process's choice is sent as given"
+
+
+async def test_recording_bytes_can_be_handed_to_the_provider() -> None:
+    """Local-disk storage has no URL the provider can reach, so the bytes are uploaded."""
+    seen: dict[str, object] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["path"] = req.url.path
+        seen["body"] = req.content
+        return httpx.Response(200, json={"upload_url": "https://cdn.assemblyai.com/upload/abc"})
+
+    url = await _client(httpx.MockTransport(handler)).upload_audio(b"RIFF....")
+    assert url == "https://cdn.assemblyai.com/upload/abc"
+    assert seen == {"path": "/v2/upload", "body": b"RIFF...."}
+
+
 async def test_unredacted_transcript_is_never_requested() -> None:
     """Opting into the original text would put raw PII in this process; we never ask for it."""
     transport, seen = _capture()

@@ -78,8 +78,114 @@ def audio_mime_for(key: str) -> str:
     return _AUDIO_MIME.get(PurePosixPath(key).suffix.lower(), "audio/mpeg")
 
 
+@dataclass(frozen=True)
+class KbFile:
+    """One knowledge-base document attached to a request, as the original file.
+
+    Like ``AudioRef``: a Files API reference when the upload worked (``file_uri``), else the
+    bytes inline (``data``). ``name`` is what the prompt calls the document.
+    """
+
+    name: str
+    mime_type: str
+    file_uri: str | None = None
+    data: bytes | None = None
+
+    def part(self) -> types.Part:
+        if self.file_uri:
+            return types.Part.from_uri(file_uri=self.file_uri, mime_type=self.mime_type)
+        if self.data is None:
+            raise FatalError(f"knowledge-base document {self.name!r} has no content")
+        return types.Part.from_bytes(data=self.data, mime_type=self.mime_type)
+
+
+@dataclass(frozen=True)
+class KnowledgeBase:
+    """The client's knowledge-base documents, attached to the request as their original files
+    (PDF, Word, Excel, PowerPoint, text) so the model reads tables, layout and images too —
+    nothing is lost to a text extractor. Resolved once per job and shared by every agent."""
+
+    files: tuple[KbFile, ...]
+
+    @property
+    def names(self) -> list[str]:
+        return [f.name for f in self.files]
+
+    def parts(self) -> list[types.Part]:
+        """A label before each document, then the document itself, so the model can tell the
+        documents apart and cite them by name."""
+        out: list[types.Part] = []
+        for i, f in enumerate(self.files, start=1):
+            out.append(types.Part.from_text(text=f"KNOWLEDGE BASE DOCUMENT {i}: {f.name}"))
+            out.append(f.part())
+        return out
+
+
+def kb_parts(kb: KnowledgeBase | None) -> list[types.Part]:
+    return kb.parts() if kb and kb.files else []
+
+
+def kb_note(kb: KnowledgeBase | None) -> str:
+    """The prompt line pointing at the attached documents ('' when there are none)."""
+    if not kb or not kb.files:
+        return ""
+    listed = "; ".join(f"{i}. {n}" for i, n in enumerate(kb.names, start=1))
+    return (
+        "KNOWLEDGE BASE: the client's operational documents are attached above "
+        f"({listed}). Read them thoroughly and use them as the reference for this process.\n\n"
+    )
+
+
+#: Used in place of the transcript block when the portfolio does not transcribe calls.
+NO_TRANSCRIPT_NOTE = (
+    "TRANSCRIPT: none. This call was not transcribed. Listen to the attached recording and "
+    "judge everything from what you hear. Quote evidence as you heard it, and give the time "
+    "in seconds into the recording where it was said.\n\n"
+)
+
+_UNREADABLE_MEDIA_MARKERS = (
+    "corrupted, or malformed",
+    "the document has no pages",
+    "unsupported mime type",
+    "unable to process input",
+)
+_TOO_LARGE_MARKERS = ("exceeds the maximum number of tokens", "input token count")
+
+
+def explain_media_error(
+    exc: BaseException, *, kb: KnowledgeBase | None, has_audio: bool
+) -> str | None:
+    """A plain-words message for a request the model refused because of an attachment, or
+    None when the error is about something else. Used by the job handlers so a bad file
+    shows up on the call as an actionable sentence instead of a raw API error."""
+    text = str(exc).lower()
+    docs = "; ".join(kb.names) if kb and kb.files else ""
+    if any(m in text for m in _TOO_LARGE_MARKERS) and docs:
+        return (
+            "The knowledge base for this process is too large for the AI to read together "
+            f"with the call ({docs}). Remove or split documents in the Knowledge Base, then "
+            "process the call again."
+        )
+    if any(m in text for m in _UNREADABLE_MEDIA_MARKERS):
+        if docs:
+            what = "the recording or one of these knowledge-base documents" if has_audio else (
+                "one of these knowledge-base documents"
+            )
+            return (
+                f"The AI couldn't read {what}: {docs}. Re-upload the document (or the "
+                "recording), then process the call again."
+            )
+        if has_audio:
+            return (
+                "The AI couldn't read the recording; it may be damaged or in an unsupported "
+                "format. Re-upload it, then process the call again."
+            )
+    return None
+
+
 class AudioUploader(Protocol):
-    """Uploads recording audio to a provider file store; returns a referenceable AudioRef."""
+    """Uploads a file (recording audio or a knowledge-base document) to a provider file
+    store; returns a referenceable AudioRef (``mime_type`` + ``file_uri``)."""
 
     async def upload(self, data: bytes, mime_type: str) -> AudioRef:
         ...

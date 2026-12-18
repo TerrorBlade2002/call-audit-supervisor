@@ -48,7 +48,7 @@ Two deployables from one monorepo, both from one portable image:
 - **`worker`** (`app.worker.main`) — durable claim→dispatch loop + reconciler sweep +
   rate limiter / daily caps.
 
-State lives in **Postgres + pgvector** (jobs/queue, reports, objection vectors) and
+State lives in **Postgres** (jobs/queue, reports, objections) and
 **Cloudflare R2** (recordings/transcripts 30-day lifecycle; KB/reports retained).
 External: **AssemblyAI** (STT, async + webhooks + diarization) and **Gemini** (LLM judge).
 
@@ -90,7 +90,7 @@ backend/app/
   api/               # auth, portfolios, agents, uploads, calls, events, webhooks, kb, checklists
   main.py            # api entrypoint
   worker/            # durable loop + reconciler entrypoint
-backend/migrations/  # Alembic (async env; 0001 = baseline + pgvector + queue indexes)
+backend/migrations/  # Alembic (async env; 0001 = baseline + queue indexes)
 backend/tests/       # 72 tests: ratelimit, RBAC, state machine, retry, ingestion, notifier, DB integration
 scripts/setup_r2.py  # one-time: create buckets + apply 30-day lifecycle
 docs/RATE_LIMITS_AND_COST.md
@@ -100,7 +100,7 @@ Dockerfile.api  Dockerfile.worker  docker-compose.yml  .github/workflows/ci.yml
 ## Local development
 
 ```bash
-# 1. Bring up Postgres+pgvector (and optionally api/worker)
+# 1. Bring up Postgres (and optionally api/worker)
 docker compose up -d db
 
 # 2. Python env
@@ -137,7 +137,7 @@ mypy backend/app            # types (strict)
 pytest -q                   # unit tests
 ```
 
-CI (`.github/workflows/ci.yml`) runs all three against a pgvector service container on PR
+CI (`.github/workflows/ci.yml`) runs all three against a Postgres service container on PR
 and `main`. Phase 8 adds the **eval gate** (§16.2) as a required check that blocks deploys
 on judge-quality regressions.
 

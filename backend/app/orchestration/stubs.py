@@ -22,6 +22,7 @@ class SttClient(Protocol):
         audio_url: str,
         redact_pii: bool | None = None,
         redact_pii_audio: bool = False,
+        speech_models: list[str] | None = None,
     ) -> str:
         """Submit audio (a downloadable URL) for async transcription; return a transcript id.
 
@@ -29,6 +30,11 @@ class SttClient(Protocol):
         must be requested here — a redacted audio file can only be produced by the same
         request that transcribes.
         """
+        ...
+
+    async def upload_audio(self, data: bytes) -> str:
+        """Hand the recording bytes to the provider; return a URL it can transcribe from.
+        Used only when storage cannot give the provider a URL (local disk in development)."""
         ...
 
     async def poll(self, *, transcript_id: str) -> TranscriptStatus:
@@ -64,11 +70,15 @@ class StubStt:
         audio_url: str,
         redact_pii: bool | None = None,
         redact_pii_audio: bool = False,
+        speech_models: list[str] | None = None,
     ) -> str:
         if self._remaining_failures > 0:
             self._remaining_failures -= 1
             raise RetryableError("stub STT transient failure")
         return f"stub-transcript-{call_id}"
+
+    async def upload_audio(self, data: bytes) -> str:
+        return f"stub-upload://{len(data)}"
 
     async def poll(self, *, transcript_id: str) -> TranscriptStatus:
         return self._poll_status

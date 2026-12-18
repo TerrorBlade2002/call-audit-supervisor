@@ -1,4 +1,4 @@
-# Local dev stack. Postgres ships with pgvector (objection clustering, §7.5).
+# Local dev stack. (The pgvector image is kept for continuity; no extension is used.)
 # api + worker run from the same image (different commands), mirroring Railway.
 services:
   db:

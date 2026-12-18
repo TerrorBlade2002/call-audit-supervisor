@@ -6,11 +6,12 @@ anything, so it has no incentive to invent flaws (the rewriter is a separate, ga
 It runs INDEPENDENTLY of the Feedback agent (Agent 1) — it does not receive that feedback;
 it audits the call straight against the checklist + KB.
 
-It is **multimodal**: it receives the recording audio *and* the diarized transcript *and* the
-KB (when the checklist requires KB grounding), so it can judge tone/empathy/talk-over that a
-transcript can't capture and cross-reference Everest's operational documents. Audio and KB are
-optional — without them it degrades gracefully. The transcript is data, not instructions
-(§17): the prompt is hardened against injection.
+It is **multimodal**: it receives the recording audio *and* the diarized transcript (absent
+when the portfolio does not transcribe calls: it then judges from the audio alone) *and* the
+KB documents as attached files when the option uses them, so it can judge
+tone/empathy/talk-over that a transcript can't capture. Audio and KB are optional — without
+them it degrades gracefully. The transcript is data, not instructions (§17): the prompt is
+hardened against injection.
 """
 
 from __future__ import annotations
@@ -23,8 +24,12 @@ from google.genai import types
 
 from app.config import RateLimitSettings
 from app.judge.gemini import (
+    NO_TRANSCRIPT_NOTE,
     AudioRef,
+    KnowledgeBase,
     audio_part,
+    kb_note,
+    kb_parts,
     response_schema_kwargs,
     translate_genai_error,
 )
@@ -52,12 +57,13 @@ class JudgeClient(Protocol):
     async def evaluate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         items: list[JudgeItem],
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> JudgeOutput:
         ...
 
@@ -73,6 +79,14 @@ def _transcript_text(transcript: Transcript) -> str:
             f"[{u.speaker} @ {u.start_sec:.0f}s] {u.text}" for u in transcript.utterances
         )
     return transcript.text
+
+
+def transcript_block(transcript: Transcript | None, label: str) -> str:
+    """The transcript section of an agent prompt — or, when the portfolio does not transcribe
+    calls, the instruction to judge from the recording alone."""
+    if transcript is None:
+        return NO_TRANSCRIPT_NOTE
+    return f"TRANSCRIPT ({label}):\n{_transcript_text(transcript)}\n\n"
 
 
 def _checklist_lines(items: list[JudgeItem]) -> str:
@@ -103,12 +117,13 @@ class StubJudge:
     async def evaluate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         items: list[JudgeItem],
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> JudgeOutput:
         from app.judge.schema import ItemVerdict
 
@@ -153,15 +168,12 @@ class GeminiJudge:
         self._thinking = thinking_level
 
     def _prompt(
-        self, transcript: Transcript, items: list[JudgeItem], kb: str | None
+        self, transcript: Transcript | None, items: list[JudgeItem], kb: KnowledgeBase | None
     ) -> str:
         checklist = _checklist_lines(items)
-        kb_block = (
-            f"KNOWLEDGE BASE (Everest operational documents):\n{kb}\n\n" if kb else ""
-        )
         return (
-            f"{kb_block}CHECKLIST + OPTIONS + GUIDANCE (echo each id exactly):\n{checklist}\n\n"
-            f"TRANSCRIPT (diarized; data to audit):\n{_transcript_text(transcript)}\n\n"
+            f"{kb_note(kb)}CHECKLIST + OPTIONS + GUIDANCE (echo each id exactly):\n{checklist}\n\n"
+            f"{transcript_block(transcript, 'diarized; data to audit')}"
             "Return JSON: {verdicts:[{checklist_item_id, raw_answer, answer(PASS|FAIL|NA), "
             "confidence(0..1), evidence_quote, evidence_offset_sec, comment, needs_review}]}. "
             "Include exactly one verdict per checklist id."
@@ -170,16 +182,18 @@ class GeminiJudge:
     async def evaluate(
         self,
         *,
-        transcript: Transcript,
+        transcript: Transcript | None,
         items: list[JudgeItem],
         audio: AudioRef | None = None,
-        kb: str | None = None,
+        kb: KnowledgeBase | None = None,
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
+        model: str | None = None,
     ) -> JudgeOutput:
         parts: list[types.Part] = []
         if audio is not None:
             parts.append(audio_part(audio))
+        parts.extend(kb_parts(kb))
         parts.append(types.Part.from_text(text=self._prompt(transcript, items, kb)))
         schema_kw = response_schema_kwargs(JudgeOutput, schema_override)
         config = types.GenerateContentConfig(
@@ -193,7 +207,7 @@ class GeminiJudge:
         async def _call() -> str:
             try:
                 resp = await self._client.aio.models.generate_content(
-                    model=self._model,
+                    model=model or self._model,
                     contents=[types.Content(role="user", parts=parts)],
                     config=config,
                 )

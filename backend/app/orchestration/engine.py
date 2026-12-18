@@ -17,13 +17,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.judge.client import JudgeClient
-from app.judge.embeddings import Embedder
 from app.judge.gemini import AudioUploader
 from app.judge.merged import MergedGenerator
 from app.judge.narrative import NarrativeGenerator
 from app.judge.quick_audit import QuickAuditor
 from app.judge.routing import RoutingConfig
 from app.judge.subjective import SubjectiveGenerator
+from app.kb.attach import KbAttacher
 from app.models import JobState
 from app.notifier import NullNotifier, StatusNotifier
 from app.orchestration import queue, states
@@ -32,6 +32,7 @@ from app.orchestration.handlers import (
     Deferred,
     JobView,
     Park,
+    SkipTranscription,
     handle_audit,
     handle_judge,
     handle_transcription,
@@ -54,7 +55,6 @@ class EngineDeps:
     make_daily_cap: Callable[[AsyncSession], DailyCap]
     stt: SttClient
     judge: JudgeClient
-    embedder: Embedder
     storage: StorageService
     now_fn: Callable[[], datetime] = lambda: datetime.now(UTC)
     notifier: StatusNotifier = field(default_factory=NullNotifier)
@@ -70,6 +70,13 @@ class EngineDeps:
     audio_uploader: AudioUploader | None = None
     # The short QA audit agent (None → the scorecard audit never runs).
     quick_auditor: QuickAuditor | None = None
+    # Attaches knowledge-base documents to the agents' requests. Lives as long as the worker
+    # so uploaded documents are reused across jobs (built from storage + uploader if unset).
+    kb_attacher: KbAttacher | None = None
+
+    def __post_init__(self) -> None:
+        if self.kb_attacher is None:
+            self.kb_attacher = KbAttacher(storage=self.storage, uploader=self.audio_uploader)
 
     def routing_config(self) -> RoutingConfig:
         r = self.settings.router
@@ -130,7 +137,6 @@ async def process_one(session: AsyncSession, job: ClaimedJob, deps: EngineDeps) 
                 stt=deps.stt,
                 storage=deps.storage,
                 judge=deps.judge,
-                embedder=deps.embedder,
                 routing_config=deps.routing_config(),
                 escalation_judge=deps.escalation_judge,
                 merged=deps.merged,
@@ -138,6 +144,7 @@ async def process_one(session: AsyncSession, job: ClaimedJob, deps: EngineDeps) 
                 rewriter=deps.rewriter,
                 audio_uploader=deps.audio_uploader,
                 quick_auditor=deps.quick_auditor,
+                kb_attacher=deps.kb_attacher,
             )
         elif state is JobState.PENDING_AUDIT:
             outcome = await handle_audit(
@@ -147,6 +154,7 @@ async def process_one(session: AsyncSession, job: ClaimedJob, deps: EngineDeps) 
                 storage=deps.storage,
                 audio_uploader=deps.audio_uploader,
                 quick_auditor=deps.quick_auditor,
+                kb_attacher=deps.kb_attacher,
             )
         else:  # defensive: a non-claimable state should never be claimed
             from app.ratelimit.backoff import FatalError
@@ -175,6 +183,10 @@ async def _apply_outcome(
         states.assert_transition(state, JobState.AWAITING_TRANSCRIPT)
         await queue.park(session, job.id, outcome.transcript_id)
         return JobState.AWAITING_TRANSCRIPT
+    if isinstance(outcome, SkipTranscription):
+        states.assert_transition(state, JobState.PENDING_JUDGE)
+        await queue.skip_transcription(session, job.id)
+        return JobState.PENDING_JUDGE
     if isinstance(outcome, Complete):
         # Single completing transition per state (judge → DONE; transcription parks instead).
         states.assert_transition(state, JobState.DONE)

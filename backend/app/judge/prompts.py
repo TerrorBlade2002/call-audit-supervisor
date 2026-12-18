@@ -9,10 +9,10 @@ report template that consumes these outputs is intentionally decoupled and can c
                                         inputs: KB + audio + transcript
                                         used by app/judge/subjective.py
     Agent 2 — CHECKLIST  (objective):   CHECKLIST_AGENT_PROMPT  + JUDGE_OUTPUT_DIRECTIVE
-                                        inputs: KB (if requires_kb) + audio + transcript + items
+                                        inputs: audio + transcript + items (no KB)
                                         used by app/judge/client.py
     Agent 3 — REWRITER   (ideal):       REWRITER_AGENT_PROMPT   + REWRITER_OUTPUT_DIRECTIVE
-                                        inputs: KB + feedback + transcript  (NO audio)
+                                        inputs: KB + feedback + transcript (audio only when there is no transcript)
                                         used by app/judge/narrative.py
 
 Agents 1 and 2 do NOT derive from each other — they run independently from the same call
@@ -89,7 +89,7 @@ FEEDBACK_OUTPUT_DIRECTIVE = (
 
 
 # =============================================================================================
-# Agent 2 — CHECKLIST (objective). Inputs: KB (if requires_kb) + audio + transcript + items.
+# Agent 2 — CHECKLIST (objective). Inputs: audio + transcript + items (no KB).
 # Independent of Agent 1. (User-authored prompt, verbatim; structured-output directive appended.)
 # =============================================================================================
 CHECKLIST_AGENT_PROMPT = """You are an expert call quality analyst specializing in debt collection. Your task is to analyze the attached call recording AND its corresponding attached transcript and evaluate/audit the call against the given checklist items and based on the attached documents. Use both the audio and the transcript together — the transcript provides the textual reference, while the audio lets you verify tone, nuances, pauses, and anything the transcript may have missed or misheard.

@@ -7,6 +7,9 @@ No fixed architecture — the pipeline is assembled per call from ``ProcessingOp
     CHECKLIST_ONLY  checklist                              (checklist + audio, no KB)
     RAW_ONLY        — handled before judge_call (no report)
 
+The KB arrives as attached documents (resolved once per job by the handler). The transcript is
+None when the portfolio does not transcribe calls: every agent then judges from the audio.
+
 The whole report is assembled eagerly so opening it is a pure DB read. Idempotent: the report
 is keyed by call_id and rebuilt on each run. No numeric scoring (§12).
 """
@@ -20,11 +23,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.checklists import is_free_text
-from app.checklists.rubric import load_kb_text
 from app.checklists.service import get_default_checklist, get_items
 from app.judge.client import JudgeClient, JudgeItem
-from app.judge.embeddings import Embedder
-from app.judge.gemini import AudioRef
+from app.judge.gemini import AudioRef, KnowledgeBase
 from app.judge.merged import MergedGenerator
 from app.judge.narrative import NarrativeGenerator, VerdictSummary
 from app.judge.options import ProcessingOption, needs_checklist, needs_ideal, uses_kb
@@ -72,9 +73,8 @@ async def judge_call(
     *,
     call_id: uuid.UUID,
     portfolio_id: uuid.UUID,
-    transcript: Transcript,
+    transcript: Transcript | None,
     option: ProcessingOption,
-    embedder: Embedder,
     routing_config: RoutingConfig,
     agent_id: uuid.UUID | None = None,
     judge: JudgeClient | None = None,
@@ -84,7 +84,8 @@ async def judge_call(
     escalation_judge: JudgeClient | None = None,
     audio: AudioRef | None = None,
     checklist_id: uuid.UUID | None = None,
-    kb_doc_ids: list[uuid.UUID] | None = None,
+    kb: KnowledgeBase | None = None,
+    model: str | None = None,
 ) -> uuid.UUID:
     # Resolve the checklist + its items only when the option produces a checklist (FULL, D).
     checklist: Checklist | None = None
@@ -114,8 +115,9 @@ async def judge_call(
             for it in items
         ]
 
-    # KB is fed to the agents that use it (FULL, FEEDBACK_IDEAL), scoped to the selected docs.
-    kb = await load_kb_text(session, portfolio_id, kb_doc_ids) if uses_kb(option) else None
+    # KB is fed to the agents that use it (FULL, FEEDBACK_IDEAL); the others never see it.
+    if not uses_kb(option):
+        kb = None
     # Super-admin-authored prompt bodies + output schemas in use (Agent Studio), resolved at this
     # call's (portfolio, folder) scope. Missing → built-in default body / Pydantic schema.
     active_prompts = await load_active_prompts(session, portfolio_id, agent_id)
@@ -132,6 +134,7 @@ async def judge_call(
             transcript=transcript, items=judge_items, audio=audio, kb=kb,
             system_prompt=active_prompts.get("merged"),
             schema_override=active_schemas.get("merged"),
+            model=model,
         )
         feedback = merged.feedback.model_dump()
         verdict_by_id = {v.checklist_item_id: v for v in merged.verdicts}
@@ -143,6 +146,7 @@ async def judge_call(
             transcript=transcript, items=judge_items, audio=audio, kb=None,
             system_prompt=active_prompts.get("checklist"),
             schema_override=active_schemas.get("checklist"),
+            model=model,
         )
         verdict_by_id = {v.checklist_item_id: v for v in output.verdicts}
         model_passes = output.model_dump(mode="json")
@@ -153,6 +157,7 @@ async def judge_call(
             transcript=transcript, audio=audio, kb=kb,
             system_prompt=active_prompts.get("feedback"),
             schema_override=active_schemas.get("feedback"),
+            model=model,
         )
         model_passes = {"feedback": feedback}
 
@@ -245,8 +250,10 @@ async def judge_call(
             )
         rewrite = await rewriter_gen.generate(
             transcript=transcript, verdicts=summaries, subjective=feedback, kb=kb,
+            audio=audio,
             system_prompt=active_prompts.get("ideal"),
             schema_override=active_schemas.get("ideal"),
+            model=model,
         )
         narrative["already_ideal"] = rewrite.get("already_ideal")
         narrative["ideal_conversation"] = rewrite.get("ideal_conversation")
@@ -288,23 +295,17 @@ async def judge_call(
             )
         )
 
-    # Objections are surfaced by the feedback agent (FULL, FEEDBACK_IDEAL) — embed for clustering.
+    # Objections surfaced by the feedback agent (FULL, FEEDBACK_IDEAL) — the detailed-report
+    # objection log.
     raw_objections = feedback.get("objections") if feedback else None
-    objection_rows = [
-        o
-        for o in (raw_objections if isinstance(raw_objections, list) else [])
-        if isinstance(o, dict) and str(o.get("text") or "").strip()
-    ]
-    if objection_rows:
-        vectors = await embedder.embed([str(o["text"]) for o in objection_rows])
-        for obj, vec in zip(objection_rows, vectors, strict=True):
+    for obj in raw_objections if isinstance(raw_objections, list) else []:
+        if isinstance(obj, dict) and str(obj.get("text") or "").strip():
             session.add(
                 Objection(
                     report_id=report.id,
                     text=str(obj["text"]),
                     category=str(obj["category"]) if obj.get("category") else None,
                     cleared=bool(obj.get("cleared", False)),
-                    embedding=vec,
                 )
             )
 

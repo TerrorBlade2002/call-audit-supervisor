@@ -24,6 +24,7 @@ from app.authz import AuthContext, authorize
 from app.config import settings
 from app.db import get_session
 from app.models import Agent, Call, CallAudit
+from app.processing import NO_TRANSCRIPT_DETAIL, NO_TRANSCRIPTION
 from app.rbac import Action
 from app.retention import MEDIA_PURGED_DETAIL
 from app.schemas import TranscriptLogOut
@@ -109,6 +110,10 @@ async def _load(
     call = row[0] if row is not None else None
     if call is not None and call.media_purged_at is not None:
         raise HTTPException(status_code=status.HTTP_410_GONE, detail=MEDIA_PURGED_DETAIL)
+    if call is not None and call.r2_transcript_uri is None and (
+        call.transcription_model == NO_TRANSCRIPTION
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NO_TRANSCRIPT_DETAIL)
     if row is None or call is None or call.r2_transcript_uri is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no transcript")
     transcript = await build_storage(settings).get_transcript(call_id)

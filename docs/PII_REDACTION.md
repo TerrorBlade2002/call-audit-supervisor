@@ -37,10 +37,18 @@ to `FAILED` rather than storing PII — failing loudly is the correct outcome he
 
 ## Speech model
 
-`speech_models` is **pinned** to `universal-3-pro,universal-2` rather than left to the account
-default. Two reasons: PII redaction is only supported on the Universal models, and the
-provider documents its own default as differing between account tiers. The singular
-`speech_model` field is deprecated in favour of the plural array.
+Each process chooses its transcription model in **Admin → Processes → Settings**, and every
+request names it explicitly (`speech_models`) rather than relying on the account default:
+
+| Choice | `speech_models` sent | Notes |
+|---|---|---|
+| AssemblyAI STT-3.7 (default) | `assemblyai-stt-3-7,universal-2` | Universal-2 only for languages STT-3.7 doesn't cover. |
+| Universal-2 | `universal-2` | |
+| No transcription | *(no request)* | The AI audits the recording directly. **PII redaction cannot be on** — it is done by the transcription service, so the settings refuse that combination. |
+
+Both models support PII redaction (verified live, including `[PERSON_NAME]` substitution).
+The model the provider actually used (`speech_model_used`) is recorded on each call.
+`universal-3-pro` is deprecated by the provider (17 Nov 2026) and is not offered.
 
 ## Policies
 
@@ -133,7 +141,7 @@ configure *how* redaction behaves when a portfolio asks for it:
 | `ASSEMBLYAI_REDACT_PII` | `true` | Fallback default for callers that don't pass a per-call value. The portfolio level is what decides in practice. |
 | `ASSEMBLYAI_REDACT_PII_POLICIES` | *(empty → built-in set)* | Comma-separated override. Empty is treated as "use defaults", never sent empty. |
 | `ASSEMBLYAI_REDACT_PII_SUB` | `entity_name` | or `hash` |
-| `ASSEMBLYAI_SPEECH_MODELS` | `universal-3-pro,universal-2` | Must be models that support redaction. |
+| `ASSEMBLYAI_SPEECH_MODELS` | `assemblyai-stt-3-7,universal-2` | Fallback only; the process setting decides. |
 
 ## Verification
 

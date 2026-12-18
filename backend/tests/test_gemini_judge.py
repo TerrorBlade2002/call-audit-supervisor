@@ -1,18 +1,16 @@
-"""Gemini judge (SDK, multimodal) + embedder (REST). Offline via fakes/mocks."""
+"""Gemini judge (SDK, multimodal). Offline via fakes/mocks."""
 
 from __future__ import annotations
 
 import json
 import uuid
 
-import httpx
 import pytest
 from google import genai
 from google.genai import models, types
 
 from app.config import RateLimitSettings
 from app.judge.client import GeminiJudge, JudgeItem
-from app.judge.embeddings import GeminiEmbedder
 from app.judge.gemini import (
     AudioRef,
     GeminiFileUploader,
@@ -276,25 +274,3 @@ def test_custom_output_schema_rejects_additional_properties() -> None:
 
     with pytest.raises(SchemaError, match="additionalProperties"):
         validate_output_schema("checklist", schema)
-
-
-async def test_gemini_embedder_returns_vectors() -> None:
-    # embedContent (singular) is called once per text; assert the 768-dim request + parsing.
-    seen: list[dict] = []
-
-    def handler(req: httpx.Request) -> httpx.Response:
-        body = json.loads(req.content)
-        seen.append(body)
-        dim = body["outputDimensionality"]
-        return httpx.Response(200, json={"embedding": {"values": [0.1] * dim}})
-
-    client = GeminiEmbedder(
-        api_key="k",
-        model="gemini-embedding-001",
-        retry=_FAST,
-        client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-    )
-    vecs = await client.embed(["a", "b"])
-    assert len(vecs) == 2
-    assert len(vecs[0]) == 768
-    assert all(b["outputDimensionality"] == 768 for b in seen)

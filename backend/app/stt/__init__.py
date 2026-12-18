@@ -37,6 +37,8 @@ class Transcript:
     # persisted with it) so the storage step can refuse anything unredacted, and so an old
     # object can later be told apart from one written after redaction was turned on.
     redacted: bool = False
+    # The speech model the provider reports it actually used (None when not reported).
+    speech_model: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -49,6 +51,7 @@ class Transcript:
             text=data.get("text", ""),
             utterances=[Utterance(**u) for u in data.get("utterances", [])],
             redacted=bool(data.get("redacted", False)),
+            speech_model=data.get("speech_model"),
         )
 
 

@@ -19,6 +19,7 @@ from app.config import settings
 from app.db import get_session
 from app.judge.gemini import build_gemini_client
 from app.judge.prompt_store import load_active_prompts
+from app.processing import get_processing_settings
 from app.rbac import Action
 from app.scorecards import insights, queries
 from app.scorecards.schemas import (
@@ -149,6 +150,7 @@ async def ask(
             # Admin-authored prompt for this box (Agent Studio): process first, then
             # global. None = the built-in prompt.
             system_prompt=(await load_active_prompts(session, pid)).get("insights"),
+            model=(await get_processing_settings(session, pid)).ai_model,
         )
     except Exception as exc:  # noqa: BLE001 — surface a clean message, not a stack trace
         raise HTTPException(

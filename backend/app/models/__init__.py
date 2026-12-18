@@ -4,7 +4,6 @@ Conventions:
   * UUID primary keys (server-generated via ``gen_random_uuid()``).
   * ``timezone=True`` timestamps, server-default now().
   * The ``jobs`` table doubles as the durable queue + workflow state (§8).
-  * ``objections.embedding`` is a pgvector column for clustering (§7.5).
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
-from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
@@ -31,8 +29,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
-
-EMBEDDING_DIM = 768  # Gemini embedding size (§9 objections.embedding vector(768))
 
 
 class Base(DeclarativeBase):
@@ -93,6 +89,18 @@ class Portfolio(Base):
     pii_mode: Mapped[str] = mapped_column(
         String(32), nullable=False, default="OFF", server_default="OFF"
     )
+    # Which speech-to-text model transcribes this portfolio's calls: "assemblyai-stt-3-7",
+    # "universal-2", or "none" (no transcript; the AI audits straight from the recording).
+    # Admin-set and read live when a call is submitted, like pii_mode. See app/processing.py.
+    transcription_model: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="assemblyai-stt-3-7",
+        server_default="assemblyai-stt-3-7",
+    )
+    # Which Gemini model runs every AI step for this portfolio (audits, reports, Ask AI).
+    ai_model: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="gemini-4-hydrogen",
+        server_default="gemini-4-hydrogen",
+    )
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = _created_at()
 
@@ -134,7 +142,8 @@ class Document(Base):
     filename: Mapped[str | None] = mapped_column(String(400))  # original name, for display
     page_count: Mapped[int | None] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
-    # Extracted plaintext, used to ground rubric distillation (§7.2). Null until extracted.
+    # Plaintext of the built-in starter documents (seed:// keys) only; uploaded documents
+    # are attached to the AI as their original files and leave this null.
     text: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created_at()
 
@@ -152,11 +161,6 @@ class Checklist(Base):
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     # status: draft | active | archived (archived = superseded by a newer version)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
-    # When false, the judge fills this checklist WITHOUT the KB (no distillation, leaner
-    # prompt) — for generic checklists answerable from the model's own knowledge (§7.2).
-    requires_kb: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=True, server_default=text("true")
-    )
     created_at: Mapped[datetime] = _created_at()
     # Python-side default/onupdate so the value is populated in-process (avoids an async
     # lazy-load on a server-onupdate column that's expired right after flush).
@@ -263,6 +267,12 @@ class Call(Base):
     # The call row itself (and its reports, scores and audit) is KEPT: results outlive the
     # media. Non-null therefore means "audio and transcript are gone; do not offer them".
     media_purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # What actually processed this call, recorded when it happened (the portfolio settings
+    # can change afterwards). transcription_model: the speech model the provider reports it
+    # used, or "none" when the call was audited from the recording alone. NULL = processed
+    # before this was recorded. ai_model: the Gemini model of the most recent AI pass.
+    transcription_model: Mapped[str | None] = mapped_column(String(32))
+    ai_model: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -385,7 +395,6 @@ class Objection(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     category: Mapped[str | None] = mapped_column(String(100))
     cleared: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM))
 
 
 class Verification(Base):
@@ -721,7 +730,6 @@ __all__ = [
     "Base",
     "JobState",
     "CLAIMABLE_STATES",
-    "EMBEDDING_DIM",
     "User",
     "Role",
     "Portfolio",

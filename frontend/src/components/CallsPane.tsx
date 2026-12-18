@@ -28,6 +28,20 @@ const OPTION_LABEL: Record<string, string> = {
 };
 const producesChecklist = (o: string | null) => o === "FULL" || o === "CHECKLIST_ONLY";
 
+// What processed a call, shown small under its completion time.
+const MODEL_LABEL: Record<string, string> = {
+  "assemblyai-stt-3-7": "STT-3.7",
+  "universal-2": "Universal-2",
+  none: "No transcript",
+  "gemini-4-hydrogen": "Gemini 4 Hydrogen",
+  "gemini-3.8-flash": "Gemini 3.8 Flash",
+};
+const processedBy = (c: Call) =>
+  [c.transcription_model, c.ai_model]
+    .filter((m): m is string => !!m)
+    .map((m) => MODEL_LABEL[m] ?? m)
+    .join(" · ");
+
 interface Batch {
   id: string;
   calls: Call[];
@@ -252,6 +266,14 @@ export function CallsPane({
                           new Date(c.completed_at).toLocaleString()
                         ) : (
                           <span className="text-gray-300">—</span>
+                        )}
+                        {processedBy(c) && (
+                          <p
+                            className="mt-0.5 text-[0.7rem] text-gray-400"
+                            title="Transcription model · AI model that processed this call"
+                          >
+                            {processedBy(c)}
+                          </p>
                         )}
                       </td>
                       <td className="px-4 py-2">

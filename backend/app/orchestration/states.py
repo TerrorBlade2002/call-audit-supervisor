@@ -2,6 +2,7 @@
 
 ```
 PENDING_TRANSCRIPTION --submit--> AWAITING_TRANSCRIPT --webhook/reconciler--> PENDING_JUDGE
+PENDING_TRANSCRIPTION --portfolio does not transcribe--> PENDING_JUDGE (audio-only judging)
 PENDING_JUDGE --report--> DONE
 DONE --scorecard re-applied (API)--> PENDING_AUDIT --audit stored--> DONE
 (PENDING_TRANSCRIPTION | PENDING_JUDGE) --attempts exhausted--> FAILED
@@ -28,7 +29,7 @@ TERMINAL: frozenset[JobState] = frozenset({JobState.DONE, JobState.FAILED})
 # Legal transitions. Anything not listed is a bug and is rejected by ``assert_transition``.
 _ALLOWED: dict[JobState, frozenset[JobState]] = {
     JobState.PENDING_TRANSCRIPTION: frozenset(
-        {JobState.AWAITING_TRANSCRIPT, JobState.FAILED}
+        {JobState.AWAITING_TRANSCRIPT, JobState.PENDING_JUDGE, JobState.FAILED}
     ),
     JobState.AWAITING_TRANSCRIPT: frozenset({JobState.PENDING_JUDGE, JobState.FAILED}),
     JobState.PENDING_JUDGE: frozenset({JobState.DONE, JobState.FAILED}),

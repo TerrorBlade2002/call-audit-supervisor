@@ -3,7 +3,7 @@
 A stepwise, do-this-then-that guide. Architecture:
 
 ```
-Browser ──> Cloudflare Pages (SPA + /api proxy Function) ──> Railway API ──> Postgres(pgvector)
+Browser ──> Cloudflare Pages (SPA + /api proxy Function) ──> Railway API ──> Postgres
                                                                   │            └─ Worker (same DB)
                                                                   ├─ Cloudflare R2 (4 buckets)
                                                                   ├─ AssemblyAI (STT, webhook back to API)
@@ -67,8 +67,7 @@ Either way, note the DB's connection details (Railway exposes `PGUSER`, `PGPASSW
    DATABASE_URL=postgresql+asyncpg://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/${{Postgres.PGDATABASE}}
    JWT_SECRET=<your strong secret>
    GEMINI_API_KEY=<...>
-   GEMINI_MODEL_PRIMARY=gemini-3.6-flash
-   GEMINI_EMBEDDING_MODEL=gemini-embedding-001
+   GEMINI_MODEL_PRIMARY=gemini-4-hydrogen
    ASSEMBLYAI_API_KEY=<...>
    ASSEMBLYAI_WEBHOOK_SECRET=<random string>
    PUBLIC_BASE_URL=https://everest-api.up.railway.app   # set to THIS service's generated domain

@@ -1,8 +1,8 @@
 """Default knowledge base shipped per portfolio (FR5): the Everest operational documents.
 
-Bundled as extracted plaintext (the source PDFs live in the org's drive). On portfolio
-creation these become ``documents`` rows whose ``text`` grounds rubric distillation (§7.2).
-Managers add/replace KB docs via the upload endpoint, which re-triggers distillation.
+Bundled as plaintext (the source PDFs live in the org's drive). On portfolio creation these
+become ``documents`` rows (``seed://`` keys) whose ``text`` is attached to the AI's requests
+as a text document. Everything an admin uploads is stored and attached as the original file.
 """
 
 from __future__ import annotations

@@ -42,7 +42,6 @@ One call consumes, across its lifecycle:
 | Transcription | 1 × AssemblyAI async submit (+ webhook in) | 1 in-flight transcript, ~5 min audio |
 | Judge | 1 × Gemini structured call over whole checklist | ~10K input + ~3K output tokens |
 | Escalation (v1) | 0 LLM calls (single tier → human-review flag) | — |
-| Objection embeddings | batched Gemini embeddings | small |
 | Narrative (lazy) | 0–1 × Gemini, only on report open | ~6K in + ~4K out, **not per call** |
 | Rubric distillation | 1 × Gemini **per checklist version**, not per call | amortized to ~0 |
 
@@ -105,8 +104,6 @@ than assumed.
   coarse-grained job. This keeps retry/idempotency at per-call granularity (one bad file
   never fails a batch) and lets the daily cap defer the *tail* of an over-cap batch while
   admitting the rest.
-- **Embedding batching** (cost): objection embeddings are sent to Gemini in batched
-  requests per report rather than one request per objection — fewer RPM tokens, same TPM.
 - **No transcript batching**: AssemblyAI async is one submit per audio file by design;
   concurrency (not batching) is the throughput lever there.
 

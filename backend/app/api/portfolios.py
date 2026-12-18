@@ -18,14 +18,25 @@ from app.models import OrgMember, Portfolio, PortfolioMember, User
 from app.models import Role as RoleRow
 from app.pagination import Page, set_page_headers
 from app.passwords import hash_password
+from app.processing import (
+    AI_MODEL_CHOICES,
+    DEFAULT_AI_MODEL,
+    DEFAULT_TRANSCRIPTION,
+    NO_TRANSCRIPTION,
+    TRANSCRIPTION_CHOICES,
+    ai_model_or_default,
+)
 from app.rbac import Action, Role
 from app.schemas import (
+    ChoiceOut,
     MemberAssign,
     PiiModeUpdate,
     PortfolioCreate,
     PortfolioOut,
+    PortfolioSettingsUpdate,
     PortfolioUserCreate,
     PortfolioUserOut,
+    ProcessingChoicesOut,
 )
 from app.security import CurrentUser
 
@@ -103,6 +114,35 @@ def _with_role(portfolio: Portfolio, role: str | None) -> PortfolioOut:
         created_at=portfolio.created_at,
         my_role=role,
         pii_mode=portfolio.pii_mode,
+        transcription_model=portfolio.transcription_model or DEFAULT_TRANSCRIPTION,
+        ai_model=ai_model_or_default(portfolio.ai_model),
+    )
+
+
+PII_NEEDS_TRANSCRIPTION = (
+    "PII redaction is done by the transcription service, so it needs a transcription model. "
+    "Choose a transcription model, or turn PII redaction off first."
+)
+
+
+def _check_combination(pii_mode: str, transcription_model: str) -> None:
+    """Refuse settings that cannot work together, with the reason in plain words."""
+    if pii_mode != "OFF" and transcription_model == NO_TRANSCRIPTION:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=PII_NEEDS_TRANSCRIPTION)
+
+
+@router.get("/processing-choices", response_model=ProcessingChoicesOut)
+async def processing_choices(_user: CurrentUser) -> ProcessingChoicesOut:
+    """The transcription and AI models an admin can choose for a portfolio."""
+    return ProcessingChoicesOut(
+        transcription=[
+            ChoiceOut(value=v, label=label, description=desc, default=v == DEFAULT_TRANSCRIPTION)
+            for v, (label, desc) in TRANSCRIPTION_CHOICES.items()
+        ],
+        ai_models=[
+            ChoiceOut(value=v, label=label, description=desc, default=v == DEFAULT_AI_MODEL)
+            for v, (label, desc) in AI_MODEL_CHOICES.items()
+        ],
     )
 
 
@@ -142,12 +182,46 @@ async def set_pii_mode(
     portfolio = await session.get(Portfolio, pid)
     if portfolio is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="portfolio not found")
+    _check_combination(body.pii_mode, portfolio.transcription_model)
     previous = portfolio.pii_mode
     portfolio.pii_mode = body.pii_mode
     await record_audit(
         session, actor_id=ctx.user.id, action="portfolio.pii_mode",
         entity="portfolio", entity_id=pid, meta={"from": previous, "to": body.pii_mode},
     )
+    await session.commit()
+    return _with_role(portfolio, "ADMIN")
+
+
+@router.patch("/portfolios/{pid}/settings", response_model=PortfolioOut)
+async def update_settings(
+    pid: uuid.UUID,
+    body: PortfolioSettingsUpdate,
+    ctx: Annotated[AuthContext, Depends(authorize(Action.PORTFOLIO_DELETE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> PortfolioOut:
+    """Set this portfolio's processing settings (super admin only): PII redaction level,
+    transcription model and AI model. Omitted fields keep their value. Each takes effect for
+    calls processed after this returns; calls already processed keep their results, and each
+    call records the models that actually processed it. Audited per field changed."""
+    portfolio = await session.get(Portfolio, pid)
+    if portfolio is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="portfolio not found")
+    wanted = {
+        "pii_mode": body.pii_mode or portfolio.pii_mode,
+        "transcription_model": body.transcription_model or portfolio.transcription_model,
+        "ai_model": body.ai_model or portfolio.ai_model,
+    }
+    _check_combination(wanted["pii_mode"], wanted["transcription_model"])
+    for field, value in wanted.items():
+        previous = getattr(portfolio, field)
+        if previous == value:
+            continue
+        setattr(portfolio, field, value)
+        await record_audit(
+            session, actor_id=ctx.user.id, action=f"portfolio.{field}",
+            entity="portfolio", entity_id=pid, meta={"from": previous, "to": value},
+        )
     await session.commit()
     return _with_role(portfolio, "ADMIN")
 

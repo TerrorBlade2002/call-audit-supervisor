@@ -2,7 +2,7 @@
 
 A custom schema becomes Gemini's response schema for a judge stage, so the model output is
 deterministic and shaped by the admin. But the schema is NOT a free variable — the system extracts
-an operational CORE from it (verdicts → routing/DB, objections → clustering, feedback → report +
+an operational CORE from it (verdicts → routing/DB, objections → objection log, feedback → report +
 ideal). So an upload must (a) stay within the JSON-schema subset the model accepts and (b) contain
 that stage's required core fields. Otherwise it's rejected with the offending path, so a schema can
 never silently break the pipeline. Admins may add any extra fields on top (surfaced to the report

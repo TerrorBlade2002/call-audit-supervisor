@@ -69,11 +69,16 @@ class AssemblyAIClient:
         return {"authorization": self._key}
 
     async def _request(
-        self, method: str, path: str, *, json: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        *,
+        json: dict[str, Any] | None = None,
+        content: bytes | None = None,
     ) -> dict[str, Any]:
         async def _do() -> dict[str, Any]:
             resp = await self._client.request(
-                method, f"{self._base}{path}", headers=self._headers, json=json
+                method, f"{self._base}{path}", headers=self._headers, json=json, content=content
             )
             retry_after = resp.headers.get("retry-after")
             classify_http_status(
@@ -96,8 +101,12 @@ class AssemblyAIClient:
         audio_url: str,
         redact_pii: bool | None = None,
         redact_pii_audio: bool = False,
+        speech_models: list[str] | None = None,
     ) -> str:
         """Submit audio for async, diarized transcription → transcript id.
+
+        ``speech_models`` is per call (the portfolio's transcription setting, a priority list);
+        None uses the client's configured default.
 
         ``redact_pii`` is per call (the level is a portfolio setting), defaulting to the
         client's own configuration when not given. ``redact_pii_audio`` must be decided HERE,
@@ -107,8 +116,10 @@ class AssemblyAIClient:
         redact = self._redact_pii if redact_pii is None else redact_pii
         body: dict[str, object] = {
             "audio_url": audio_url,
+            # One diarized transcript per call. multichannel is deliberately NOT requested:
+            # it bills per channel and splits the conversation by channel instead of speaker.
             "speaker_labels": True,
-            "speech_models": self._speech_models,
+            "speech_models": list(speech_models or self._speech_models),
             # Redaction requires formatted text; both are the provider's own defaults but are
             # sent explicitly so a future default change cannot silently disable redaction.
             "format_text": True,
@@ -137,6 +148,12 @@ class AssemblyAIClient:
                 body["webhook_auth_header_value"] = self._webhook_secret
         data = await self._request("POST", "/v2/transcript", json=body)
         return str(data["id"])
+
+    async def upload_audio(self, data: bytes) -> str:
+        """Upload recording bytes to the provider (for storage that has no public URL, i.e.
+        local development); returns the provider-hosted URL to submit."""
+        out = await self._request("POST", "/v2/upload", content=data)
+        return str(out["upload_url"])
 
     async def poll(self, *, transcript_id: str) -> TranscriptStatus:
         data = await self._request("GET", f"/v2/transcript/{transcript_id}")
@@ -205,4 +222,7 @@ class AssemblyAIClient:
             text=str(data.get("text") or ""),
             utterances=utterances,
             redacted=bool(data.get("redact_pii")),
+            speech_model=(
+                str(data["speech_model_used"]) if data.get("speech_model_used") else None
+            ),
         )

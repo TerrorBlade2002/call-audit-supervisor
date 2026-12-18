@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import httpx
 import structlog
@@ -19,18 +19,25 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.judge.client import JudgeClient
-from app.judge.embeddings import Embedder
-from app.judge.gemini import AudioRef, AudioUploader, audio_mime_for
+from app.judge.gemini import (
+    AudioRef,
+    AudioUploader,
+    KnowledgeBase,
+    audio_mime_for,
+    explain_media_error,
+)
 from app.judge.merged import MergedGenerator
 from app.judge.narrative import NarrativeGenerator
-from app.judge.options import ProcessingOption, needs_judge, needs_report
+from app.judge.options import ProcessingOption, needs_judge, needs_report, uses_kb
 from app.judge.quick_audit import QuickAuditor, QuickAuditOut
 from app.judge.routing import RoutingConfig
 from app.judge.service import judge_call
 from app.judge.subjective import SubjectiveGenerator
+from app.kb.attach import KbAttacher
 from app.models import Call, Portfolio
 from app.orchestration import queue
 from app.orchestration.stubs import SttClient
+from app.processing import NO_TRANSCRIPTION, get_processing_settings, speech_models_for
 from app.ratelimit.backoff import FatalError
 from app.ratelimit.buckets import Limiters
 from app.ratelimit.caps import DailyCap
@@ -114,7 +121,18 @@ class Deferred:
     reason: str
 
 
-StepOutcome = Park | Complete | Deferred
+@dataclass(frozen=True)
+class SkipTranscription:
+    """The portfolio does not transcribe calls: go straight to PENDING_JUDGE (audio only)."""
+
+
+StepOutcome = Park | Complete | Deferred | SkipTranscription
+
+RAW_ONLY_NEEDS_TRANSCRIPT = (
+    "This process is set to make no transcript, so 'Raw transcript only' has nothing to "
+    "produce. Choose another report option, or switch transcription back on in the "
+    "process settings."
+)
 
 
 @dataclass(frozen=True)
@@ -158,23 +176,52 @@ async def handle_transcription(
             "Recording wasn't found in storage — the upload didn't complete. Re-upload the file."
         )
 
+    # The portfolio's transcription choice, read live like the PII level. Decided HERE, once
+    # per call, and recorded on the call: a later change of setting cannot leave a call
+    # half-way between the transcribed and the audio-only path.
+    processing = await get_processing_settings(session, job.portfolio_id)
+    call = await session.get(Call, job.call_id)
+    if not processing.transcribes and call is not None and call.option == "RAW_ONLY":
+        raise FatalError(RAW_ONLY_NEEDS_TRANSCRIPT)
+
     decision = await daily_cap.check_and_reserve(job.portfolio_id)
     if decision.deferred:
         return Deferred(reason=f"daily limit reached ({decision.used}/{decision.cap})")
+
+    if not processing.transcribes:
+        if call is not None:
+            call.transcription_model = NO_TRANSCRIPTION
+        return SkipTranscription()
 
     # The portfolio's current redaction level, read live — not snapshotted onto the call —
     # so an admin's change governs every call submitted after it. redact_pii_audio has to be
     # decided here: the provider only builds a redacted audio file for a request that asked
     # for one, so it cannot be bolted on after the transcript comes back.
     mode = await get_portfolio_pii_mode(session, job.portfolio_id)
-    audio_url = storage.presign_audio_get(job.audio_uri)
+    if storage.public_audio_urls:
+        audio_url = storage.presign_audio_get(job.audio_uri)
+    else:
+        # Local-disk storage (development) has no URL the provider can reach: hand it the
+        # recording itself. R2 in production always takes the branch above.
+        audio_bytes = await storage.get_audio_bytes(job.audio_uri)
+        if not audio_bytes:
+            raise FatalError(
+                "Recording wasn't found in storage — the upload didn't complete. Re-upload "
+                "the file."
+            )
+        async with limiters.assemblyai.guard():
+            audio_url = await stt.upload_audio(audio_bytes)
     async with limiters.assemblyai.guard():
         transcript_id = await stt.submit(
             call_id=job.call_id,
             audio_url=audio_url,
             redact_pii=mode.redacts_transcript,
             redact_pii_audio=mode.redacts_recording,
+            speech_models=speech_models_for(processing.transcription_model),
         )
+    if call is not None:
+        # Overwritten with the model the provider reports it used once the transcript is in.
+        call.transcription_model = processing.transcription_model
     return Park(transcript_id=transcript_id)
 
 
@@ -212,7 +259,6 @@ async def handle_judge(
     stt: SttClient,
     storage: StorageService,
     judge: JudgeClient,
-    embedder: Embedder,
     routing_config: RoutingConfig,
     escalation_judge: JudgeClient | None = None,
     merged: MergedGenerator | None = None,
@@ -220,16 +266,29 @@ async def handle_judge(
     rewriter: NarrativeGenerator | None = None,
     audio_uploader: AudioUploader | None = None,
     quick_auditor: QuickAuditor | None = None,
+    kb_attacher: KbAttacher | None = None,
 ) -> StepOutcome:
     """PENDING_JUDGE → materialize the transcript (once), then run the OPTION's pipeline, DONE.
 
     Transcript materialization (fetch from STT + store to R2 + record the URI) is the
     idempotent preamble: skipped if already stored, so re-running PENDING_JUDGE never
-    re-fetches or double-charges. The OPTION on the call then drives the pipeline — RAW_ONLY
-    ends right here (transcript only, no LLM, no report). Re-judging is safe (keyed by call_id).
+    re-fetches or double-charges. A call of a portfolio that does not transcribe has no
+    transcript at all; every agent then judges from the recording. The OPTION on the call
+    then drives the pipeline — RAW_ONLY ends right here (transcript only, no LLM, no report).
+    Re-judging is safe (keyed by call_id).
     """
     mode = await get_portfolio_pii_mode(session, job.portfolio_id)
-    if job.transcript_uri is None:
+    call = await session.get(Call, job.call_id)
+    audio_only = (
+        job.transcript_uri is None
+        and not job.transcript_id
+        and call is not None
+        and call.transcription_model == NO_TRANSCRIPTION
+    )
+    transcript: Transcript | None = None
+    if audio_only:
+        pass  # no transcript by design; the agents listen to the recording instead
+    elif job.transcript_uri is None:
         if not job.transcript_id:
             raise FatalError("PENDING_JUDGE without a transcript_id")
         async with limiters.assemblyai.guard():
@@ -248,18 +307,23 @@ async def handle_judge(
             )
         uri = await storage.put_transcript(job.call_id, transcript)
         await queue.set_transcript_uri(session, job.call_id, uri)
+        if call is not None and transcript.speech_model:
+            call.transcription_model = transcript.speech_model
     else:
         transcript = await storage.get_transcript(job.call_id)
 
-    call = await session.get(Call, job.call_id)
     option = ProcessingOption(call.option) if call and call.option else ProcessingOption.FULL
     if not needs_judge(option):
+        if audio_only:
+            raise FatalError(RAW_ONLY_NEEDS_TRANSCRIPT)
         # RAW_ONLY — no LLM, no report. The recording still gets swapped for the redacted
         # copy when the portfolio asks for it; there is no judge pass to wait for here.
         if mode.redacts_recording:
             await _redact_stored_recording(job, stt, storage)
         return Complete()  # transcript stored, nothing else to produce
 
+    processing = await get_processing_settings(session, job.portfolio_id)
+    model = processing.ai_model
     kb_doc_ids = (
         [uuid.UUID(str(x)) for x in call.kb_doc_ids] if call and call.kb_doc_ids else None
     )
@@ -272,7 +336,6 @@ async def handle_judge(
         plan = await plan_audit(
             session,
             portfolio_id=job.portfolio_id,
-            kb_doc_ids=kb_doc_ids,
             agent_id=call.agent_id if call else None,
         )
     if option is ProcessingOption.QUICK_AUDIT and plan is None:
@@ -284,6 +347,19 @@ async def handle_judge(
     # Multimodal: hand the recording audio to the agents (None when unavailable → text-only).
     # Files API when available (uploaded once, referenced by every agent), inline as fallback.
     audio = await _resolve_audio(job, storage, audio_uploader)
+    if audio_only and audio is None:
+        raise FatalError(
+            "The recording wasn't found in storage, and this process makes no transcript, so "
+            "there is nothing for the AI to audit. Re-upload the recording."
+        )
+
+    # The knowledge base, as the original documents, resolved once for every agent of the job.
+    kb: KnowledgeBase | None = None
+    if plan is not None or uses_kb(option):
+        attacher = kb_attacher or KbAttacher(storage=storage, uploader=audio_uploader)
+        kb = await attacher.resolve(session, job.portfolio_id, kb_doc_ids)
+        if plan is not None:
+            plan = replace(plan, kb=kb)
 
     # The audit's model call touches no database, so it runs ALONGSIDE the report agents
     # rather than after them: a call takes about as long to process as it did before.
@@ -291,7 +367,7 @@ async def handle_judge(
     try:
         if plan is not None and quick_auditor is not None:
             audit_task = asyncio.create_task(
-                _run_quick_audit(plan, quick_auditor, limiters, transcript, audio)
+                _run_quick_audit(plan, quick_auditor, limiters, transcript, audio, model)
             )
         if needs_report(option):
             async with limiters.gemini.guard(est_tokens=JUDGE_TOKEN_ESTIMATE):
@@ -306,24 +382,34 @@ async def handle_judge(
                     merged_gen=merged,
                     subjective_gen=subjective,
                     rewriter_gen=rewriter,
-                    embedder=embedder,
                     routing_config=routing_config,
                     escalation_judge=escalation_judge,
                     audio=audio,
                     checklist_id=call.checklist_id if call else None,
-                    kb_doc_ids=kb_doc_ids,
+                    kb=kb,
+                    model=model,
                 )
         if audit_task is not None and plan is not None:
             await store_audit(session, call_id=job.call_id, plan=plan, out=await audit_task)
+        if call is not None:
+            call.ai_model = model
+    except FatalError as exc:
+        # A request the model refused because of an attachment becomes a plain sentence on
+        # the call (which document / the recording), instead of a raw API error.
+        why = explain_media_error(exc, kb=kb, has_audio=audio is not None)
+        if why is not None:
+            raise FatalError(why) from exc
+        raise
     finally:
         # A failed report must not leave the audit's model call running in the background.
         if audit_task is not None and not audit_task.done():
             audit_task.cancel()
             with contextlib.suppress(BaseException):
                 await audit_task
-        # Post-job hygiene: drop the uploaded file (best-effort — auto-expires in 48 h).
+        # Post-job hygiene: drop the uploaded recording (best-effort — auto-expires in 48 h).
         # Kept on retry-able failures too: the retry re-uploads, which is simpler and safer
-        # than tracking cross-attempt file state on the job row.
+        # than tracking cross-attempt file state on the job row. Knowledge-base files are NOT
+        # deleted here: the attacher reuses them across jobs (they expire on their own).
         if audio_uploader is not None and audio is not None and audio.file_name:
             await audio_uploader.delete(audio.file_name)
     # Only now, with the judge finished and the report written, is it safe to swap the stored
@@ -343,6 +429,7 @@ async def handle_audit(
     storage: StorageService,
     audio_uploader: AudioUploader | None = None,
     quick_auditor: QuickAuditor | None = None,
+    kb_attacher: KbAttacher | None = None,
 ) -> StepOutcome:
     """PENDING_AUDIT → run ONLY the QA audit on the stored transcript + recording, DONE.
 
@@ -351,27 +438,41 @@ async def handle_audit(
     asked only about entries that have no stored answer (a new tracked metric, a reworded
     item); every other answer and the coaching note are carried over unchanged. The
     previous audit is replaced only when the new one has been stored, so a failure
-    here leaves the call exactly as it was."""
+    here leaves the call exactly as it was. A call that was audited from the recording
+    alone (no transcript) is re-audited the same way. The process's CURRENT AI model and
+    knowledge base are used."""
     if quick_auditor is None:
         raise FatalError("The QA audit agent is not configured on this worker.")
     call = await session.get(Call, job.call_id)
-    if call is None or job.transcript_uri is None or call.media_purged_at is not None:
+    if call is None or call.media_purged_at is not None:
         raise FatalError(
-            "The transcript for this call is no longer stored (removed under the "
-            "retention policy), so the AI cannot judge it again."
+            "The recording and transcript for this call are no longer stored (removed under "
+            "the retention policy), so the AI cannot judge it again."
         )
+    audio_only = job.transcript_uri is None and call.transcription_model == NO_TRANSCRIPTION
+    if job.transcript_uri is None and not audio_only:
+        raise FatalError("No transcript is stored for this call, so the AI cannot judge it again.")
     kb_doc_ids = [uuid.UUID(str(x)) for x in call.kb_doc_ids] if call.kb_doc_ids else None
-    plan = await plan_audit(
-        session, portfolio_id=job.portfolio_id, kb_doc_ids=kb_doc_ids, agent_id=call.agent_id
-    )
+    plan = await plan_audit(session, portfolio_id=job.portfolio_id, agent_id=call.agent_id)
     if plan is None:
         raise FatalError("No QA scorecard is switched on for this process.")
+    processing = await get_processing_settings(session, job.portfolio_id)
+    attacher = kb_attacher or KbAttacher(storage=storage, uploader=audio_uploader)
+    kb = await attacher.resolve(session, job.portfolio_id, kb_doc_ids)
+    plan = replace(plan, kb=kb)
     carried = await carry_over(session, call_id=job.call_id, plan=plan)
     to_judge = carried[0] if carried is not None else plan
-    transcript = await storage.get_transcript(job.call_id)
+    transcript = None if audio_only else await storage.get_transcript(job.call_id)
     audio = await _resolve_audio(job, storage, audio_uploader)
+    if audio_only and audio is None:
+        raise FatalError(
+            "The recording for this call is no longer stored and it has no transcript, so "
+            "the AI cannot judge it again."
+        )
     try:
-        out = await _run_quick_audit(to_judge, quick_auditor, limiters, transcript, audio)
+        out = await _run_quick_audit(
+            to_judge, quick_auditor, limiters, transcript, audio, processing.ai_model
+        )
         if carried is not None:
             # Stored answers first: store_audit keeps the first result it sees per entry,
             # so nothing the model volunteers can displace an answer that was carried over.
@@ -381,6 +482,12 @@ async def handle_audit(
                 update.update(call_type=out.call_type, call_type_reason=out.call_type_reason)
             out = kept.model_copy(update=update)
         await store_audit(session, call_id=job.call_id, plan=plan, out=out)
+        call.ai_model = processing.ai_model
+    except FatalError as exc:
+        why = explain_media_error(exc, kb=kb, has_audio=audio is not None)
+        if why is not None:
+            raise FatalError(why) from exc
+        raise
     finally:
         if audio_uploader is not None and audio is not None and audio.file_name:
             await audio_uploader.delete(audio.file_name)
@@ -391,9 +498,12 @@ async def _run_quick_audit(
     plan: AuditPlan,
     auditor: QuickAuditor,
     limiters: Limiters,
-    transcript: Transcript,
+    transcript: Transcript | None,
     audio: AudioRef | None,
+    model: str | None = None,
 ) -> QuickAuditOut:
     """The quick audit's model call, under its own rate-limit reservation."""
     async with limiters.gemini.guard(est_tokens=JUDGE_TOKEN_ESTIMATE):
-        return await run_auditor(plan, auditor, transcript=transcript, audio=audio)
+        return await run_auditor(
+            plan, auditor, transcript=transcript, audio=audio, model=model
+        )

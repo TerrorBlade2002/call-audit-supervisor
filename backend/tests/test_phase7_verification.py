@@ -13,7 +13,6 @@ import app.api.verification as verification_api
 from app.checklists.service import create_default_checklist
 from app.db import session_scope
 from app.judge.client import StubJudge
-from app.judge.embeddings import StubEmbedder
 from app.judge.options import ProcessingOption
 from app.judge.routing import RoutingConfig
 from app.judge.service import judge_call
@@ -64,7 +63,7 @@ async def _seed_report(
         report_id = await judge_call(
             s, call_id=c.id, portfolio_id=portfolio_id, transcript=_TRANSCRIPT,
             option=ProcessingOption.CHECKLIST_ONLY,
-            judge=StubJudge(), embedder=StubEmbedder(), routing_config=_CFG,
+            judge=StubJudge(), routing_config=_CFG,
         )
     return portfolio_id, report_id
 

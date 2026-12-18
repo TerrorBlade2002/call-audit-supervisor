@@ -33,7 +33,7 @@ AI grade them against a checklist, and produces a report a supervisor can review
                                                  │
                                                  ▼
                  ┌──────────────────────── Railway ───────────────────────────┐
-                 │  API service  ◄──────────►  Postgres (+pgvector)           │
+                 │  API service  ◄──────────►  Postgres                       │
                  │       ▲                          ▲                         │
                  │       │                          │                         │
                  │  Worker service ─────────────────┘                         │
@@ -429,18 +429,9 @@ Copy the output somewhere safe — you will paste it as `JWT_SECRET`.
 
 ## 2.2 Railway — the database
 
-⚠️ **The database must have the `pgvector` extension.** This is the number‑one deployment failure.
-
-1. Railway → **New Project** → **Database** → **Add PostgreSQL**.
-2. Open the database service → **Data** / **Query** tab → run:
-   ```sql
-   CREATE EXTENSION IF NOT EXISTS vector;
-   ```
-3. **If that succeeds**, you are done.
-   **If it errors** with *"could not open extension control file"*, that image lacks pgvector.
-   Delete it and instead: **New → Empty Service → Deploy from Docker Image** →
-   `pgvector/pgvector:pg16`, add a **Volume** mounted at `/var/lib/postgresql/data`, and set
-   `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` variables.
+1. Railway → **New Project** → **Database** → **Add PostgreSQL**. Any PostgreSQL 13+ works;
+   no extensions are needed (the `pgvector` extension earlier versions required is no longer
+   used — an existing database that has it is fine).
 
 📝 **Record:** the database service's name in Railway (you will reference it as `${{Postgres.*}}`).
 
@@ -463,8 +454,7 @@ Copy the output somewhere safe — you will paste it as `JWT_SECRET`.
    DATABASE_URL=postgresql+asyncpg://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/${{Postgres.PGDATABASE}}
    JWT_SECRET=<the secret you generated in 2.0>
    GEMINI_API_KEY=<from Google AI Studio>
-   GEMINI_MODEL_PRIMARY=gemini-3.6-flash
-   GEMINI_EMBEDDING_MODEL=gemini-embedding-001
+   GEMINI_MODEL_PRIMARY=gemini-4-hydrogen
    ASSEMBLYAI_API_KEY=<from AssemblyAI>
    ASSEMBLYAI_WEBHOOK_SECRET=<any long random string you invent>
    PUBLIC_BASE_URL=https://<this service's generated domain>
@@ -776,7 +766,8 @@ again (an empty commit is enough: `git commit --allow-empty -m "trigger deploy"`
 
 ### Migrations fail on deploy with an extension error
 
-The Railway Postgres image lacks **pgvector**. See [2.2](#22-railway--the-database).
+Only an older version needs the `pgvector` extension. Deploy the current `main`; it needs no
+extensions (see [2.2](#22-railway--the-database)).
 
 ---
 

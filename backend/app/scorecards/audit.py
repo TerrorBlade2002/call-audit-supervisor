@@ -22,8 +22,7 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.checklists.rubric import load_kb_text
-from app.judge.gemini import AudioRef
+from app.judge.gemini import AudioRef, KnowledgeBase
 from app.judge.prompt_store import load_active_prompts
 from app.judge.quick_audit import AuditItem, AuditItemResult, QuickAuditor, QuickAuditOut
 from app.models import CallAudit, CallAuditItem, Scorecard, ScorecardItem
@@ -143,7 +142,7 @@ class AuditPlan:
     items: list[ScorecardItem]  # every item, in scorecard order
     refs: dict[str, uuid.UUID]  # short ref shown to the model ("Q3") -> scorecard item id
     agent_items: list[AuditItem]  # the auditable items only, as the model sees them
-    kb: str | None
+    kb: KnowledgeBase | None  # the process's documents, attached as files
     process_brief: str | None = None  # the scorecard's notes about the process
     system_prompt: str | None = None  # Agent Studio override; None = built-in prompt
     call_types: CallTypes = ()  # what to classify the call as; () = do not classify
@@ -153,7 +152,7 @@ async def plan_audit(
     session: AsyncSession,
     *,
     portfolio_id: uuid.UUID,
-    kb_doc_ids: list[uuid.UUID] | None = None,
+    kb: KnowledgeBase | None = None,
     agent_id: uuid.UUID | None = None,
 ) -> AuditPlan | None:
     """The audit to run for a call in this portfolio, or None when scoring is switched off.
@@ -192,9 +191,8 @@ async def plan_audit(
                 reasons=tuple(str(r) for r in (item.reasons or [])),
             )
         )
-    # The knowledge base is always offered: the "rebuttal that works" column is only as good
-    # as the client's own scripts, whichever report option the call was uploaded with.
-    kb = await load_kb_text(session, portfolio_id, kb_doc_ids)
+    # The knowledge base (resolved by the caller) is always offered: the "rebuttal that works"
+    # column is only as good as the client's own scripts, whichever report option was chosen.
     # An admin-authored prompt for this agent (Agent Studio), most specific scope first:
     # folder, then process, then global. None = the built-in prompt.
     prompts = await load_active_prompts(session, portfolio_id, agent_id)
@@ -215,8 +213,9 @@ async def run_auditor(
     plan: AuditPlan,
     auditor: QuickAuditor,
     *,
-    transcript: Transcript,
+    transcript: Transcript | None,
     audio: AudioRef | None,
+    model: str | None = None,
 ) -> QuickAuditOut:
     """The model call. No database access (safe to run alongside the report agents)."""
     return await auditor.audit(
@@ -227,6 +226,7 @@ async def run_auditor(
         system_prompt=plan.system_prompt,
         process_brief=plan.process_brief,
         call_types=list(plan.call_types) or None,
+        model=model,
     )
 
 
