@@ -64,6 +64,7 @@ class JudgeClient(Protocol):
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> JudgeOutput:
         ...
 
@@ -124,6 +125,7 @@ class StubJudge:
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> JudgeOutput:
         from app.judge.schema import ItemVerdict
 
@@ -189,6 +191,7 @@ class GeminiJudge:
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> JudgeOutput:
         parts: list[types.Part] = []
         if audio is not None:
@@ -200,7 +203,7 @@ class GeminiJudge:
             system_instruction=_system(system_prompt),
             response_mime_type="application/json",
             temperature=0.0,
-            thinking_config=types.ThinkingConfig(thinking_level=self._thinking),
+            thinking_config=types.ThinkingConfig(thinking_level=thinking or self._thinking),
             **schema_kw,
         )
 

@@ -454,7 +454,7 @@ Copy the output somewhere safe — you will paste it as `JWT_SECRET`.
    DATABASE_URL=postgresql+asyncpg://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/${{Postgres.PGDATABASE}}
    JWT_SECRET=<the secret you generated in 2.0>
    GEMINI_API_KEY=<from Google AI Studio>
-   GEMINI_MODEL_PRIMARY=gemini-4-hydrogen
+   GEMINI_MODEL_PRIMARY=gemini-helium
    ASSEMBLYAI_API_KEY=<from AssemblyAI>
    ASSEMBLYAI_WEBHOOK_SECRET=<any long random string you invent>
    PUBLIC_BASE_URL=https://<this service's generated domain>

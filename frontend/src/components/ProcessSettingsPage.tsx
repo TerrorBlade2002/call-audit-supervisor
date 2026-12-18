@@ -9,8 +9,8 @@ import {
   type ProcessSettings,
 } from "../lib/api";
 
-// A process's processing settings (super admin): transcription model, AI model and PII
-// redaction. The only screen that names models; everywhere else stays model-neutral.
+// A process's processing settings (super admin): transcription model, AI model and its
+// intelligence, and PII redaction. The only screen that names models; everywhere else stays model-neutral.
 // Changes are made as a draft and saved together, so combinations that only work together
 // (e.g. PII off + no transcription) can be chosen in one step.
 
@@ -31,7 +31,29 @@ const PII_CHOICES: { value: PiiMode; label: string; description: string }[] = [
   },
 ];
 
-type Draft = Pick<ProcessSettings, "transcription_model" | "ai_model" | "pii_mode">;
+type Draft = Pick<
+  ProcessSettings,
+  "transcription_model" | "ai_model" | "thinking_level" | "pii_mode"
+>;
+
+const draftOf = (s: ProcessSettings): Draft => ({
+  transcription_model: s.transcription_model,
+  ai_model: s.ai_model,
+  thinking_level: s.thinking_level,
+  pii_mode: s.pii_mode,
+});
+
+/** The level to keep when switching to a model: the same one if it offers it, else the
+ *  nearest it does (ties go to the lower, cheaper level). Mirrors the server's rule. */
+function nearestLevel(order: string[], allowed: string[], wanted: string): string {
+  if (allowed.includes(wanted) || allowed.length === 0) return wanted;
+  const rank = order.indexOf(wanted);
+  return [...allowed].sort(
+    (a, b) =>
+      Math.abs(order.indexOf(a) - rank) - Math.abs(order.indexOf(b) - rank) ||
+      order.indexOf(a) - order.indexOf(b),
+  )[0];
+}
 
 const detailOf = (e: unknown, fallback: string) => {
   if (e instanceof ApiError) {
@@ -63,12 +85,7 @@ export function ProcessSettingsPage({
   const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (data)
-      setDraft({
-        transcription_model: data.transcription_model,
-        ai_model: data.ai_model,
-        pii_mode: data.pii_mode,
-      });
+    if (data) setDraft(draftOf(data));
   }, [data]);
 
   const save = useMutation({
@@ -103,10 +120,13 @@ export function ProcessSettingsPage({
       </div>
     );
 
-  const dirty =
-    draft.transcription_model !== data.transcription_model ||
-    draft.ai_model !== data.ai_model ||
-    draft.pii_mode !== data.pii_mode;
+  const saved_ = draftOf(data);
+  const dirty = (Object.keys(saved_) as (keyof Draft)[]).some((k) => draft[k] !== saved_[k]);
+  const levelOrder = data.choices.thinking_levels.map((c) => c.value);
+  const levelsOf = (model: string) =>
+    data.choices.ai_models.find((m) => m.value === model)?.thinking_levels ?? levelOrder;
+  const offered = levelsOf(draft.ai_model);
+  const modelLabel = data.choices.ai_models.find((m) => m.value === draft.ai_model)?.label;
   const noTranscript = draft.transcription_model === NO_TRANSCRIPTION;
   const redacting = draft.pii_mode !== "OFF";
   const change = (next: Partial<Draft>) => {
@@ -154,7 +174,30 @@ export function ProcessSettingsPage({
             name="ai-model"
             choice={c}
             checked={draft.ai_model === c.value}
-            onSelect={() => change({ ai_model: c.value })}
+            onSelect={() =>
+              change({
+                ai_model: c.value,
+                thinking_level: nearestLevel(levelOrder, levelsOf(c.value), draft.thinking_level),
+              })
+            }
+          />
+        ))}
+      </Section>
+
+      <Section
+        title="Intelligence"
+        hint="How long the AI thinks before it judges a call, for audits and reports. Higher levels are usually better on long or tricky calls, but slower and cost more."
+      >
+        {data.choices.thinking_levels.map((c) => (
+          <Option
+            key={c.value}
+            name="intelligence"
+            choice={c}
+            checked={draft.thinking_level === c.value}
+            onSelect={() => change({ thinking_level: c.value })}
+            disabledReason={
+              offered.includes(c.value) ? undefined : `${modelLabel} doesn't offer this level.`
+            }
           />
         ))}
       </Section>
@@ -191,13 +234,7 @@ export function ProcessSettingsPage({
         </span>
         <button
           disabled={!dirty || save.isPending}
-          onClick={() =>
-            change({
-              transcription_model: data.transcription_model,
-              ai_model: data.ai_model,
-              pii_mode: data.pii_mode,
-            })
-          }
+          onClick={() => change(saved_)}
           className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 disabled:opacity-40"
         >
           Discard

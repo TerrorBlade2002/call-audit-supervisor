@@ -54,7 +54,8 @@ class PortfolioOut(ORMModel):
 
 PiiModeValue = Literal["OFF", "TRANSCRIPT", "TRANSCRIPT_AND_RECORDING"]
 TranscriptionValue = Literal["assemblyai-stt-3-7", "universal-2", "none"]
-AiModelValue = Literal["gemini-4-hydrogen", "gemini-3.8-flash"]
+AiModelValue = Literal["gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash"]
+ThinkingValue = Literal["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"]
 
 
 class PiiModeUpdate(BaseModel):
@@ -70,6 +71,7 @@ class PortfolioSettingsUpdate(BaseModel):
     pii_mode: PiiModeValue | None = None
     transcription_model: TranscriptionValue | None = None
     ai_model: AiModelValue | None = None
+    thinking_level: ThinkingValue | None = None
 
 
 class ChoiceOut(BaseModel):
@@ -77,6 +79,8 @@ class ChoiceOut(BaseModel):
     label: str
     description: str
     default: bool = False
+    # AI models only: the intelligence levels this model accepts.
+    thinking_levels: list[str] | None = None
 
 
 class ProcessingChoicesOut(BaseModel):
@@ -84,6 +88,7 @@ class ProcessingChoicesOut(BaseModel):
 
     transcription: list[ChoiceOut]
     ai_models: list[ChoiceOut]
+    thinking_levels: list[ChoiceOut]
 
 
 class ProcessSettingsOut(BaseModel):
@@ -95,6 +100,7 @@ class ProcessSettingsOut(BaseModel):
     pii_mode: str
     transcription_model: str
     ai_model: str
+    thinking_level: str
     choices: ProcessingChoicesOut
 
 

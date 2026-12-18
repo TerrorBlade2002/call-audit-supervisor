@@ -216,6 +216,7 @@ async def run_auditor(
     transcript: Transcript | None,
     audio: AudioRef | None,
     model: str | None = None,
+    thinking: str | None = None,
 ) -> QuickAuditOut:
     """The model call. No database access (safe to run alongside the report agents)."""
     return await auditor.audit(
@@ -227,6 +228,7 @@ async def run_auditor(
         process_brief=plan.process_brief,
         call_types=list(plan.call_types) or None,
         model=model,
+        thinking=thinking,
     )
 
 

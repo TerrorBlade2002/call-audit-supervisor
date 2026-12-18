@@ -233,6 +233,7 @@ class QuickAuditor(Protocol):
         process_brief: str | None = None,
         call_types: list[tuple[str, str]] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> QuickAuditOut:
         ...
 
@@ -255,6 +256,7 @@ class StubQuickAuditor:
         process_brief: str | None = None,
         call_types: list[tuple[str, str]] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> QuickAuditOut:
         lines = [it for it in items if it.kind != METRIC]
         metrics = [it for it in items if it.kind == METRIC]
@@ -365,6 +367,7 @@ class GeminiQuickAuditor:
         process_brief: str | None = None,
         call_types: list[tuple[str, str]] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> QuickAuditOut:
         parts: list[types.Part] = []
         if audio is not None:
@@ -379,7 +382,7 @@ class GeminiQuickAuditor:
             system_instruction=_system(system_prompt),
             response_mime_type="application/json",
             temperature=0.0,
-            thinking_config=types.ThinkingConfig(thinking_level=self._thinking),
+            thinking_config=types.ThinkingConfig(thinking_level=thinking or self._thinking),
             response_schema=QuickAuditOut,
         )
 

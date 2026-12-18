@@ -49,6 +49,7 @@ class MergedGenerator(Protocol):
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> MergedOut:
         ...
 
@@ -66,6 +67,7 @@ class StubMerged:
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> MergedOut:
         verdicts = [
             ItemVerdict(
@@ -129,6 +131,7 @@ class GeminiMerged:
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> MergedOut:
         parts: list[types.Part] = []
         if audio is not None:
@@ -142,7 +145,7 @@ class GeminiMerged:
             system_instruction=_system(system_prompt),
             response_mime_type="application/json",
             temperature=0.0,
-            thinking_config=types.ThinkingConfig(thinking_level=self._thinking),
+            thinking_config=types.ThinkingConfig(thinking_level=thinking or self._thinking),
             **schema_kw,
         )
 

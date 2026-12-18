@@ -57,6 +57,7 @@ class NarrativeGenerator(Protocol):
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> dict[str, Any]:
         ...
 
@@ -80,6 +81,7 @@ class StubNarrative:
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> dict[str, Any]:
         fails = [v.text for v in verdicts if v.answer == "FAIL"]
         return {
@@ -140,6 +142,7 @@ class GeminiNarrative:
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> dict[str, Any]:
         # Text-only when there is a transcript (the conversation to rewrite is in it). With no
         # transcript the recording is the only copy of the conversation, so it is attached.
@@ -155,7 +158,7 @@ class GeminiNarrative:
             system_instruction=_system(system_prompt),
             response_mime_type="application/json",
             temperature=0.0,
-            thinking_config=types.ThinkingConfig(thinking_level=self._thinking),
+            thinking_config=types.ThinkingConfig(thinking_level=thinking or self._thinking),
             **schema_kw,
         )
 

@@ -1,8 +1,11 @@
-"""Per-process transcription model and AI model (admin settings), and the no-transcript path.
+"""Per-process transcription model, AI model and intelligence (admin settings), and the
+no-transcript path.
 
-Each process chooses AssemblyAI STT-3.7 (default), Universal-2, or no transcription, and the
-Gemini model for every AI step. With no transcription the call skips the speech-to-text step
-and every agent audits the recording itself. Each call records what actually processed it.
+Each process chooses AssemblyAI STT-3.7 (default), Universal-2, or no transcription; the
+Gemini model for every AI step (Gemini Helium default); and the model's intelligence (its
+thinking level, Medium default) for the audit and report steps. With no transcription the call
+skips the speech-to-text step and every agent audits the recording itself. Each call records
+what actually processed it.
 """
 
 from __future__ import annotations
@@ -26,7 +29,13 @@ from app.models import Agent, Call, Document, Portfolio
 from app.orchestration import queue
 from app.orchestration.engine import EngineDeps, default_make_daily_cap
 from app.orchestration.stubs import StubStt
-from app.processing import NO_TRANSCRIPT_DETAIL, speech_models_for
+from app.processing import (
+    MODEL_THINKING_LEVELS,
+    NO_TRANSCRIPT_DETAIL,
+    THINKING_CHOICES,
+    speech_models_for,
+    thinking_for,
+)
 from app.ratelimit import build_limiters
 from app.storage import FakeStorage
 from app.stt import Transcript
@@ -53,9 +62,21 @@ async def test_the_choices_offered(client: AsyncClient) -> None:
     assert [c["value"] for c in body["transcription"]] == [
         "assemblyai-stt-3-7", "universal-2", "none",
     ]
-    assert [c["value"] for c in body["ai_models"]] == ["gemini-4-hydrogen", "gemini-3.8-flash"]
+    assert [c["value"] for c in body["ai_models"]] == [
+        "gemini-helium", "gemini-4-hydrogen", "gemini-3.8-flash",
+    ]
     assert [c["value"] for c in body["transcription"] if c["default"]] == ["assemblyai-stt-3-7"]
-    assert [c["value"] for c in body["ai_models"] if c["default"]] == ["gemini-4-hydrogen"]
+    assert [c["value"] for c in body["ai_models"] if c["default"]] == ["gemini-helium"]
+    assert [c["value"] for c in body["thinking_levels"]] == [
+        "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH",
+    ]
+    assert [c["value"] for c in body["thinking_levels"] if c["default"]] == ["MEDIUM"]
+    levels = {c["value"]: c["thinking_levels"] for c in body["ai_models"]}
+    assert levels == {
+        "gemini-helium": ["MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"],
+        "gemini-4-hydrogen": ["LOW", "MEDIUM", "HIGH", "XHIGH"],
+        "gemini-3.8-flash": ["LOW", "MEDIUM", "HIGH"],
+    }
 
 
 async def test_new_processes_use_the_defaults(client: AsyncClient) -> None:
@@ -64,7 +85,8 @@ async def test_new_processes_use_the_defaults(client: AsyncClient) -> None:
     assert created["transcribes"] is True
     settings_ = (await client.get(f"/portfolios/{created['id']}/settings", headers=headers)).json()
     assert settings_["transcription_model"] == "assemblyai-stt-3-7"
-    assert settings_["ai_model"] == "gemini-4-hydrogen"
+    assert settings_["ai_model"] == "gemini-helium"
+    assert settings_["thinking_level"] == "MEDIUM"
 
 
 async def test_admin_changes_the_models(client: AsyncClient) -> None:
@@ -91,6 +113,78 @@ async def test_admin_changes_the_models(client: AsyncClient) -> None:
             )
         )
     assert {"portfolio.transcription_model", "portfolio.ai_model"} <= actions
+
+
+async def test_admin_changes_the_intelligence(client: AsyncClient) -> None:
+    headers = await _admin(client)
+    pid = await _portfolio(client, headers)
+    resp = await client.patch(
+        f"/portfolios/{pid}/settings", json={"thinking_level": "MINIMAL"}, headers=headers
+    )
+    assert resp.status_code == 200, resp.text
+    assert (resp.json()["ai_model"], resp.json()["thinking_level"]) == ("gemini-helium", "MINIMAL")
+    async with session_scope() as s:
+        actions = set(
+            await s.scalars(
+                text("SELECT action FROM audit_log WHERE entity_id = :pid"), {"pid": pid}
+            )
+        )
+    assert "portfolio.thinking_level" in actions
+
+
+async def test_a_level_the_model_does_not_offer_is_refused(client: AsyncClient) -> None:
+    headers = await _admin(client)
+    pid = await _portfolio(client, headers)
+    resp = await client.patch(
+        f"/portfolios/{pid}/settings",
+        json={"ai_model": "gemini-3.8-flash", "thinking_level": "XHIGH"},
+        headers=headers,
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"] == (
+        "Gemini 3.8 Flash doesn't offer Extra high intelligence. Choose another level."
+    )
+    unchanged = (await client.get(f"/portfolios/{pid}/settings", headers=headers)).json()
+    assert (unchanged["ai_model"], unchanged["thinking_level"]) == ("gemini-helium", "MEDIUM")
+
+
+async def test_changing_the_model_alone_keeps_a_level_it_offers(client: AsyncClient) -> None:
+    """A stored level the new model doesn't offer moves to the nearest one it does."""
+    headers = await _admin(client)
+    pid = await _portfolio(client, headers)
+    await client.patch(
+        f"/portfolios/{pid}/settings", json={"thinking_level": "MINIMAL"}, headers=headers
+    )
+    resp = await client.patch(
+        f"/portfolios/{pid}/settings", json={"ai_model": "gemini-4-hydrogen"}, headers=headers
+    )
+    assert (resp.json()["ai_model"], resp.json()["thinking_level"]) == (
+        "gemini-4-hydrogen", "LOW",
+    )
+
+
+@pytest.mark.parametrize(
+    ("model", "level", "expected"),
+    [
+        ("gemini-helium", "MINIMAL", "MINIMAL"),
+        ("gemini-4-hydrogen", "MINIMAL", "LOW"),
+        ("gemini-4-hydrogen", "XHIGH", "XHIGH"),
+        ("gemini-3.8-flash", "XHIGH", "HIGH"),
+        ("gemini-3.8-flash", "MINIMAL", "LOW"),
+        ("gemini-helium", None, "MEDIUM"),
+        ("gemini-helium", "NONSENSE", "MEDIUM"),
+    ],
+)
+def test_thinking_for_picks_a_level_the_model_accepts(
+    model: str, level: str | None, expected: str
+) -> None:
+    assert thinking_for(model, level) == expected
+
+
+def test_every_model_offers_the_default_level() -> None:
+    for model, levels in MODEL_THINKING_LEVELS.items():
+        assert "MEDIUM" in levels, model
+        assert set(levels) <= set(THINKING_CHOICES), model
 
 
 async def test_pii_redaction_needs_a_transcription_model(client: AsyncClient) -> None:
@@ -251,13 +345,16 @@ class _SpyMerged(StubMerged):
         return await super().evaluate(**kwargs)
 
 
-async def _seed(transcription: str, ai_model: str, *, option: str = "FULL") -> tuple[
-    uuid.UUID, uuid.UUID, uuid.UUID
-]:
+async def _seed(
+    transcription: str, ai_model: str, *, option: str = "FULL", thinking: str = "MEDIUM"
+) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     from app.checklists.service import create_default_checklist
 
     async with session_scope() as s:
-        p = Portfolio(name="P", transcription_model=transcription, ai_model=ai_model)
+        p = Portfolio(
+            name="P", transcription_model=transcription, ai_model=ai_model,
+            thinking_level=thinking,
+        )
         s.add(p)
         await s.flush()
         await create_default_checklist(s, p.id)
@@ -304,7 +401,7 @@ async def _row(sql: str, **params: object) -> tuple:  # type: ignore[type-arg]
 
 @pytest.mark.usefixtures("db_ready")
 async def test_no_transcription_audits_the_recording_directly() -> None:
-    pid, call_id, job_id = await _seed("none", "gemini-3.8-flash")
+    pid, call_id, job_id = await _seed("none", "gemini-3.8-flash", thinking="HIGH")
     storage = FakeStorage()
     storage.recordings[f"{pid}/x"] = b""  # unrelated object; the call's own audio below
     async with session_scope() as s:
@@ -322,12 +419,14 @@ async def test_no_transcription_audits_the_recording_directly() -> None:
     assert seen["transcript"] is None
     assert seen["audio"].data == b"the-recording"  # type: ignore[union-attr]
     assert seen["model"] == "gemini-3.8-flash"
+    assert seen["thinking"] == "HIGH"
     assert seen["kb"].names == ["Process.md"]  # type: ignore[union-attr]
-    tx_uri, tx_model, ai_model = await _row(
-        "SELECT r2_transcript_uri, transcription_model, ai_model FROM calls WHERE id = :c",
+    tx_uri, tx_model, ai_model, thinking = await _row(
+        "SELECT r2_transcript_uri, transcription_model, ai_model, thinking_level FROM calls "
+        "WHERE id = :c",
         c=call_id,
     )
-    assert (tx_uri, tx_model, ai_model) == (None, "none", "gemini-3.8-flash")
+    assert (tx_uri, tx_model, ai_model, thinking) == (None, "none", "gemini-3.8-flash", "HIGH")
     assert storage.transcripts == {}
     report = await _row("SELECT count(*) FROM reports WHERE call_id = :c", c=call_id)
     assert report[0] == 1
@@ -347,6 +446,7 @@ async def test_the_chosen_speech_model_is_requested_and_recorded() -> None:
     assert (await _row("SELECT state FROM jobs WHERE id = :j", j=job_id))[0] == "DONE"
     assert merged.seen["transcript"] is not None
     assert merged.seen["model"] == "gemini-4-hydrogen"
+    assert merged.seen["thinking"] == "MEDIUM"
     _uri, tx_model, ai_model = await _row(
         "SELECT r2_transcript_uri, transcription_model, ai_model FROM calls WHERE id = :c",
         c=call_id,
@@ -418,3 +518,20 @@ async def test_local_disk_recordings_are_handed_to_the_stt_service(tmp_path: Pat
         )
     assert stt.uploaded == b"the-recording"
     assert stt.url == "https://provider/upload/1"
+
+
+@pytest.mark.usefixtures("db_ready")
+async def test_a_stored_level_the_model_refuses_is_never_sent() -> None:
+    pid, _call_id, job_id = await _seed(
+        "none", "gemini-3.8-flash", thinking="XHIGH"  # e.g. written before a model change
+    )
+    storage = FakeStorage()
+    async with session_scope() as s:
+        key = (await s.get(Call, _call_id)).r2_audio_uri  # type: ignore[union-attr]
+    storage.recordings[key] = b"the-recording"
+    merged = _SpyMerged()
+    deps = _deps(_NoSttAllowed(), merged, storage)
+    await _tick(deps)
+    await _tick(deps)
+    assert (await _row("SELECT state FROM jobs WHERE id = :j", j=job_id))[0] == "DONE"
+    assert merged.seen["thinking"] == "HIGH"

@@ -323,7 +323,7 @@ async def handle_judge(
         return Complete()  # transcript stored, nothing else to produce
 
     processing = await get_processing_settings(session, job.portfolio_id)
-    model = processing.ai_model
+    model, thinking = processing.ai_model, processing.thinking_level
     kb_doc_ids = (
         [uuid.UUID(str(x)) for x in call.kb_doc_ids] if call and call.kb_doc_ids else None
     )
@@ -367,7 +367,9 @@ async def handle_judge(
     try:
         if plan is not None and quick_auditor is not None:
             audit_task = asyncio.create_task(
-                _run_quick_audit(plan, quick_auditor, limiters, transcript, audio, model)
+                _run_quick_audit(
+                    plan, quick_auditor, limiters, transcript, audio, model, thinking
+                )
             )
         if needs_report(option):
             async with limiters.gemini.guard(est_tokens=JUDGE_TOKEN_ESTIMATE):
@@ -388,11 +390,12 @@ async def handle_judge(
                     checklist_id=call.checklist_id if call else None,
                     kb=kb,
                     model=model,
+                    thinking=thinking,
                 )
         if audit_task is not None and plan is not None:
             await store_audit(session, call_id=job.call_id, plan=plan, out=await audit_task)
         if call is not None:
-            call.ai_model = model
+            call.ai_model, call.thinking_level = model, thinking
     except FatalError as exc:
         # A request the model refused because of an attachment becomes a plain sentence on
         # the call (which document / the recording), instead of a raw API error.
@@ -471,7 +474,8 @@ async def handle_audit(
         )
     try:
         out = await _run_quick_audit(
-            to_judge, quick_auditor, limiters, transcript, audio, processing.ai_model
+            to_judge, quick_auditor, limiters, transcript, audio,
+            processing.ai_model, processing.thinking_level,
         )
         if carried is not None:
             # Stored answers first: store_audit keeps the first result it sees per entry,
@@ -482,7 +486,7 @@ async def handle_audit(
                 update.update(call_type=out.call_type, call_type_reason=out.call_type_reason)
             out = kept.model_copy(update=update)
         await store_audit(session, call_id=job.call_id, plan=plan, out=out)
-        call.ai_model = processing.ai_model
+        call.ai_model, call.thinking_level = processing.ai_model, processing.thinking_level
     except FatalError as exc:
         why = explain_media_error(exc, kb=kb, has_audio=audio is not None)
         if why is not None:
@@ -501,9 +505,10 @@ async def _run_quick_audit(
     transcript: Transcript | None,
     audio: AudioRef | None,
     model: str | None = None,
+    thinking: str | None = None,
 ) -> QuickAuditOut:
     """The quick audit's model call, under its own rate-limit reservation."""
     async with limiters.gemini.guard(est_tokens=JUDGE_TOKEN_ESTIMATE):
         return await run_auditor(
-            plan, auditor, transcript=transcript, audio=audio, model=model
+            plan, auditor, transcript=transcript, audio=audio, model=model, thinking=thinking
         )

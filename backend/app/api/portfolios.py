@@ -21,10 +21,14 @@ from app.passwords import hash_password
 from app.processing import (
     AI_MODEL_CHOICES,
     DEFAULT_AI_MODEL,
+    DEFAULT_THINKING,
     DEFAULT_TRANSCRIPTION,
     NO_TRANSCRIPTION,
+    THINKING_CHOICES,
     TRANSCRIPTION_CHOICES,
     ai_model_or_default,
+    thinking_for,
+    thinking_levels_for,
     transcribes,
 )
 from app.rbac import Action, Role
@@ -127,22 +131,41 @@ def _choices() -> ProcessingChoicesOut:
             for v, (label, desc) in TRANSCRIPTION_CHOICES.items()
         ],
         ai_models=[
-            ChoiceOut(value=v, label=label, description=desc, default=v == DEFAULT_AI_MODEL)
+            ChoiceOut(
+                value=v, label=label, description=desc, default=v == DEFAULT_AI_MODEL,
+                thinking_levels=list(thinking_levels_for(v)),
+            )
             for v, (label, desc) in AI_MODEL_CHOICES.items()
+        ],
+        thinking_levels=[
+            ChoiceOut(value=v, label=label, description=desc, default=v == DEFAULT_THINKING)
+            for v, (label, desc) in THINKING_CHOICES.items()
         ],
     )
 
 
 def _settings_out(portfolio: Portfolio) -> ProcessSettingsOut:
     stt = portfolio.transcription_model
+    model = ai_model_or_default(portfolio.ai_model)
     return ProcessSettingsOut(
         portfolio_id=portfolio.id,
         name=portfolio.name,
         pii_mode=portfolio.pii_mode,
         transcription_model=stt if stt in TRANSCRIPTION_CHOICES else DEFAULT_TRANSCRIPTION,
-        ai_model=ai_model_or_default(portfolio.ai_model),
+        ai_model=model,
+        thinking_level=thinking_for(model, portfolio.thinking_level),
         choices=_choices(),
     )
+
+
+def _check_thinking(model: str, level: str) -> None:
+    if level not in thinking_levels_for(model):
+        model_name = AI_MODEL_CHOICES[model][0]
+        level_name = THINKING_CHOICES[level][0]
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"{model_name} doesn't offer {level_name} intelligence. Choose another level.",
+        )
 
 
 PII_NEEDS_TRANSCRIPTION = (
@@ -226,16 +249,22 @@ async def update_settings(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> ProcessSettingsOut:
     """Set this portfolio's processing settings (super admin only): PII redaction level,
-    transcription model and AI model. Omitted fields keep their value. Each takes effect for
+    transcription model, AI model and its intelligence. Omitted fields keep their value; a
+    model change that keeps a level the new model doesn't offer moves to the nearest level it
+    does. Each takes effect for
     calls processed after this returns; calls already processed keep their results, and each
     call records the models that actually processed it. Audited per field changed."""
     portfolio = await session.get(Portfolio, pid)
     if portfolio is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="portfolio not found")
+    model = body.ai_model or ai_model_or_default(portfolio.ai_model)
+    if body.thinking_level is not None:
+        _check_thinking(model, body.thinking_level)
     wanted = {
         "pii_mode": body.pii_mode or portfolio.pii_mode,
         "transcription_model": body.transcription_model or portfolio.transcription_model,
-        "ai_model": body.ai_model or portfolio.ai_model,
+        "ai_model": model,
+        "thinking_level": thinking_for(model, body.thinking_level or portfolio.thinking_level),
     }
     _check_combination(wanted["pii_mode"], wanted["transcription_model"])
     for field, value in wanted.items():

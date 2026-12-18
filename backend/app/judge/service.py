@@ -86,6 +86,7 @@ async def judge_call(
     checklist_id: uuid.UUID | None = None,
     kb: KnowledgeBase | None = None,
     model: str | None = None,
+    thinking: str | None = None,
 ) -> uuid.UUID:
     # Resolve the checklist + its items only when the option produces a checklist (FULL, D).
     checklist: Checklist | None = None
@@ -135,6 +136,7 @@ async def judge_call(
             system_prompt=active_prompts.get("merged"),
             schema_override=active_schemas.get("merged"),
             model=model,
+            thinking=thinking,
         )
         feedback = merged.feedback.model_dump()
         verdict_by_id = {v.checklist_item_id: v for v in merged.verdicts}
@@ -147,6 +149,7 @@ async def judge_call(
             system_prompt=active_prompts.get("checklist"),
             schema_override=active_schemas.get("checklist"),
             model=model,
+            thinking=thinking,
         )
         verdict_by_id = {v.checklist_item_id: v for v in output.verdicts}
         model_passes = output.model_dump(mode="json")
@@ -158,6 +161,7 @@ async def judge_call(
             system_prompt=active_prompts.get("feedback"),
             schema_override=active_schemas.get("feedback"),
             model=model,
+            thinking=thinking,
         )
         model_passes = {"feedback": feedback}
 
@@ -254,6 +258,7 @@ async def judge_call(
             system_prompt=active_prompts.get("ideal"),
             schema_override=active_schemas.get("ideal"),
             model=model,
+            thinking=thinking,
         )
         narrative["already_ideal"] = rewrite.get("already_ideal")
         narrative["ideal_conversation"] = rewrite.get("ideal_conversation")

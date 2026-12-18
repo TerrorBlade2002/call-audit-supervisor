@@ -67,7 +67,7 @@ Either way, note the DB's connection details (Railway exposes `PGUSER`, `PGPASSW
    DATABASE_URL=postgresql+asyncpg://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/${{Postgres.PGDATABASE}}
    JWT_SECRET=<your strong secret>
    GEMINI_API_KEY=<...>
-   GEMINI_MODEL_PRIMARY=gemini-4-hydrogen
+   GEMINI_MODEL_PRIMARY=gemini-helium
    ASSEMBLYAI_API_KEY=<...>
    ASSEMBLYAI_WEBHOOK_SECRET=<random string>
    PUBLIC_BASE_URL=https://everest-api.up.railway.app   # set to THIS service's generated domain

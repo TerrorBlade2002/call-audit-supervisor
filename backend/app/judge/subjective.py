@@ -48,6 +48,7 @@ class SubjectiveGenerator(Protocol):
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> dict[str, Any]:
         ...
 
@@ -64,6 +65,7 @@ class StubSubjective:
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> dict[str, Any]:
         return {
             "agent_name": None,
@@ -108,6 +110,7 @@ class GeminiSubjective:
         system_prompt: str | None = None,
         schema_override: dict[str, Any] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> dict[str, Any]:
         parts: list[types.Part] = []
         if audio is not None:
@@ -119,7 +122,7 @@ class GeminiSubjective:
             system_instruction=_system(system_prompt),
             response_mime_type="application/json",
             temperature=0.0,
-            thinking_config=types.ThinkingConfig(thinking_level=self._thinking),
+            thinking_config=types.ThinkingConfig(thinking_level=thinking or self._thinking),
             **schema_kw,
         )
 

@@ -244,6 +244,7 @@ class _FixedAuditor:
         process_brief: str | None = None,
         call_types: list[tuple[str, str]] | None = None,
         model: str | None = None,
+        thinking: str | None = None,
     ) -> QuickAuditOut:
         self.seen = items
         self.calls += 1

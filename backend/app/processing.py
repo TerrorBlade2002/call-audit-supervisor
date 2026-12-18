@@ -1,4 +1,4 @@
-"""Per-portfolio processing settings: which transcription model and which Gemini model.
+"""Per-portfolio processing settings: transcription model, Gemini model and intelligence.
 
 Both are admin-set on the portfolio and read live when a call is processed (the same rule as
 the PII setting): change one, and every call processed from then on follows it. What actually
@@ -70,15 +70,59 @@ NO_TRANSCRIPT_DETAIL = (
 
 # --- Gemini ------------------------------------------------------------------------------
 
+GEMINI_HELIUM = "gemini-helium"
 GEMINI_4_HYDROGEN = "gemini-4-hydrogen"
 GEMINI_3_8_FLASH = "gemini-3.8-flash"
 
-DEFAULT_AI_MODEL = GEMINI_4_HYDROGEN
+DEFAULT_AI_MODEL = GEMINI_HELIUM
 
 AI_MODEL_CHOICES: dict[str, tuple[str, str]] = {
+    GEMINI_HELIUM: ("Gemini Helium", "Google's newest model, the successor to Gemini 4 Hydrogen."),
     GEMINI_4_HYDROGEN: ("Gemini 4 Hydrogen", "Google's Gemini 4 model."),
     GEMINI_3_8_FLASH: ("Gemini 3.8 Flash", "Google's Gemini 3.8 Flash model."),
 }
+
+# --- intelligence (the model's thinking level) -------------------------------------------
+
+# How long the model thinks before it answers, for the audit and report steps. Higher levels
+# think longer: usually better on long or tricky calls, but slower, and thinking is billed as
+# output. Ask AI keeps its own quick level; it is a chat box.
+MINIMAL, LOW, MEDIUM, HIGH, XHIGH = "MINIMAL", "LOW", "MEDIUM", "HIGH", "XHIGH"
+
+DEFAULT_THINKING = MEDIUM
+
+#: value -> (label, one-line description), lowest to highest.
+THINKING_CHOICES: dict[str, tuple[str, str]] = {
+    MINIMAL: ("Minimal", "Fastest and cheapest. Almost no thinking: suits short, simple calls."),
+    LOW: ("Low", "Quick, light thinking."),
+    MEDIUM: ("Medium", "Balanced: careful enough for most calls at a moderate cost and speed."),
+    HIGH: ("High", "Thinks longer. Better on long or tricky calls; slower and costs more."),
+    XHIGH: ("Extra high", "The most thorough and the slowest; costs the most."),
+}
+
+#: Which levels each model accepts. Checked against the live API (2026-12-19): any other level
+#: is refused with a 400, so it must never reach a request.
+MODEL_THINKING_LEVELS: dict[str, tuple[str, ...]] = {
+    GEMINI_HELIUM: (MINIMAL, LOW, MEDIUM, HIGH, XHIGH),
+    GEMINI_4_HYDROGEN: (LOW, MEDIUM, HIGH, XHIGH),
+    GEMINI_3_8_FLASH: (LOW, MEDIUM, HIGH),
+}
+
+
+def thinking_levels_for(model: str) -> tuple[str, ...]:
+    return MODEL_THINKING_LEVELS.get(model, MODEL_THINKING_LEVELS[DEFAULT_AI_MODEL])
+
+
+def thinking_for(model: str, level: str | None) -> str:
+    """``level`` if ``model`` accepts it, else the nearest level it does accept (a stored level
+    can outlive a model change; a request with an unsupported level fails outright)."""
+    order = list(THINKING_CHOICES)
+    wanted = level if level in THINKING_CHOICES else DEFAULT_THINKING
+    allowed = thinking_levels_for(model)
+    if wanted in allowed:
+        return wanted
+    rank = order.index(wanted)
+    return min(allowed, key=lambda lv: (abs(order.index(lv) - rank), order.index(lv)))
 
 
 # --- names kept out of what users see ----------------------------------------------------
@@ -88,7 +132,12 @@ AI_MODEL_CHOICES: dict[str, tuple[str, str]] = {
 # provider errors often quote the model ("models/gemini-... is not found").
 _PUBLIC_SCRUB: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"models/[\w.\-]+", re.I), "the AI model"),
-    (re.compile(r"\bgemini[\w.\-]*(?:\s+(?:\d+(?:\.\d+)?|pro|flash|hydrogen))*", re.I), "the AI"),
+    (
+        re.compile(
+            r"\bgemini[\w.\-]*(?:\s+(?:\d+(?:\.\d+)?|pro|flash|hydrogen|helium))*", re.I
+        ),
+        "the AI",
+    ),
     (re.compile(r"\bassembly\s?ai[\w.\-]*", re.I), "the transcription service"),
     (re.compile(r"\b(?:stt-3[\w.\-]*|universal-\d[\w.\-]*)", re.I), "the transcription model"),
     (re.compile(r"\bgoogle(?:'s)?\b", re.I), "the AI provider"),
@@ -114,6 +163,7 @@ def ai_model_or_default(value: str | None) -> str:
 class ProcessingSettings:
     transcription_model: str
     ai_model: str
+    thinking_level: str = DEFAULT_THINKING
 
     @property
     def transcribes(self) -> bool:
@@ -127,13 +177,15 @@ async def get_processing_settings(
     longer offered) falls back to the defaults."""
     row = (
         await session.execute(
-            select(Portfolio.transcription_model, Portfolio.ai_model).where(
-                Portfolio.id == portfolio_id
-            )
+            select(
+                Portfolio.transcription_model, Portfolio.ai_model, Portfolio.thinking_level
+            ).where(Portfolio.id == portfolio_id)
         )
     ).first()
     stt = row[0] if row is not None and row[0] in TRANSCRIPTION_CHOICES else None
+    model = ai_model_or_default(row[1] if row is not None else None)
     return ProcessingSettings(
         transcription_model=stt or DEFAULT_TRANSCRIPTION,
-        ai_model=ai_model_or_default(row[1] if row is not None else None),
+        ai_model=model,
+        thinking_level=thinking_for(model, row[2] if row is not None else None),
     )

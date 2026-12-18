@@ -186,7 +186,7 @@ async def test_ai_read_check_refuses_and_warns(
     ]
     assert len(body["warnings"]) == 1 and body["warnings"][0].startswith("later.txt: added")
     # The check uses the process's own model.
-    assert set(seen_models) == {"gemini-4-hydrogen"}
+    assert set(seen_models) == {"gemini-helium"}
 
 
 async def test_a_legacy_document_of_an_unreadable_type_is_flagged(

@@ -98,8 +98,12 @@ class Portfolio(Base):
     )
     # Which Gemini model runs every AI step for this portfolio (audits, reports, Ask AI).
     ai_model: Mapped[str] = mapped_column(
-        String(64), nullable=False, default="gemini-4-hydrogen",
-        server_default="gemini-4-hydrogen",
+        String(64), nullable=False, default="gemini-helium", server_default="gemini-helium",
+    )
+    # The model's intelligence for the audit and report steps: its thinking level, MINIMAL /
+    # LOW / MEDIUM / HIGH / XHIGH. Not every model accepts every level; see app/processing.py.
+    thinking_level: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="MEDIUM", server_default="MEDIUM"
     )
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = _created_at()
@@ -270,9 +274,11 @@ class Call(Base):
     # What actually processed this call, recorded when it happened (the portfolio settings
     # can change afterwards). transcription_model: the speech model the provider reports it
     # used, or "none" when the call was audited from the recording alone. NULL = processed
-    # before this was recorded. ai_model: the Gemini model of the most recent AI pass.
+    # before this was recorded. ai_model / thinking_level: the Gemini model and thinking level
+    # of the most recent AI pass.
     transcription_model: Mapped[str | None] = mapped_column(String(32))
     ai_model: Mapped[str | None] = mapped_column(String(64))
+    thinking_level: Mapped[str | None] = mapped_column(String(16))
     created_at: Mapped[datetime] = _created_at()
 
 

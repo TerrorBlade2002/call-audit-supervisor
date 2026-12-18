@@ -20,15 +20,19 @@ export interface ProcessingChoice {
   label: string;
   description: string;
   default: boolean;
+  /** AI models only: the intelligence levels this model offers. */
+  thinking_levels?: string[] | null;
 }
 export interface ProcessingChoices {
   transcription: ProcessingChoice[];
   ai_models: ProcessingChoice[];
+  thinking_levels: ProcessingChoice[];
 }
 export interface PortfolioSettings {
   pii_mode?: PiiMode;
   transcription_model?: string;
   ai_model?: string;
+  thinking_level?: string;
 }
 /** A process's settings and the choices: the admin Settings page, the one place model
  *  names are shown. */
@@ -38,6 +42,7 @@ export interface ProcessSettings {
   pii_mode: PiiMode;
   transcription_model: string;
   ai_model: string;
+  thinking_level: string;
   choices: ProcessingChoices;
 }
 /** The transcription choice meaning "no transcript: the AI audits the recording directly". */

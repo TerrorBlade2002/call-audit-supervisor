@@ -156,7 +156,7 @@ class Settings(BaseSettings):
     # Fallback model only: every call and Ask AI question uses its PORTFOLIO's model (an admin
     # setting, see app.processing). This is used where no portfolio applies.
     gemini_model_primary: str = Field(
-        default="gemini-4-hydrogen", alias="GEMINI_MODEL_PRIMARY"
+        default="gemini-helium", alias="GEMINI_MODEL_PRIMARY"
     )
     # Gemini Files API for judge audio: upload the recording once per job and reference it
     # in every agent call, instead of re-sending inline bytes (which also hit the Developer
