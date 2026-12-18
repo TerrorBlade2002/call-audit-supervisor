@@ -11,6 +11,7 @@ level), so an admin cannot pick a model that fails on the first call.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 
@@ -78,6 +79,30 @@ AI_MODEL_CHOICES: dict[str, tuple[str, str]] = {
     GEMINI_4_HYDROGEN: ("Gemini 4 Hydrogen", "Google's Gemini 4 model."),
     GEMINI_3_8_FLASH: ("Gemini 3.8 Flash", "Google's Gemini 3.8 Flash model."),
 }
+
+
+# --- names kept out of what users see ----------------------------------------------------
+
+# Model and vendor names appear only in Admin > process Settings and in logs. Anything else a
+# user can read (call errors, upload warnings) goes through public_text first, because raw
+# provider errors often quote the model ("models/gemini-... is not found").
+_PUBLIC_SCRUB: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"models/[\w.\-]+", re.I), "the AI model"),
+    (re.compile(r"\bgemini[\w.\-]*(?:\s+(?:\d+(?:\.\d+)?|pro|flash|hydrogen))*", re.I), "the AI"),
+    (re.compile(r"\bassembly\s?ai[\w.\-]*", re.I), "the transcription service"),
+    (re.compile(r"\b(?:stt-3[\w.\-]*|universal-\d[\w.\-]*)", re.I), "the transcription model"),
+    (re.compile(r"\bgoogle(?:'s)?\b", re.I), "the AI provider"),
+)
+
+
+def public_text(text: str | None) -> str | None:
+    """``text`` with model and vendor names replaced by neutral words, for anything shown to
+    users outside Admin settings."""
+    if not text:
+        return text
+    for pattern, neutral in _PUBLIC_SCRUB:
+        text = pattern.sub(neutral, text)
+    return text
 
 
 def ai_model_or_default(value: str | None) -> str:

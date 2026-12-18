@@ -11,10 +11,9 @@ export interface Portfolio {
   my_role: string | null; // caller's role here: ADMIN / SUPERVISOR / AGENT
   /** Admin-set redaction level. Applies to calls processed after it is changed. */
   pii_mode: PiiMode;
-  /** Admin-set speech model; "none" = no transcript, the AI listens to the recording. */
-  transcription_model: string;
-  /** Admin-set Gemini model used for every AI step of this process. */
-  ai_model: string;
+  /** false = the process makes no transcript; the AI audits from the recording. Which
+   *  models a process uses is admin-only (getProcessSettings). */
+  transcribes: boolean;
 }
 export interface ProcessingChoice {
   value: string;
@@ -30,6 +29,16 @@ export interface PortfolioSettings {
   pii_mode?: PiiMode;
   transcription_model?: string;
   ai_model?: string;
+}
+/** A process's settings and the choices: the admin Settings page, the one place model
+ *  names are shown. */
+export interface ProcessSettings {
+  portfolio_id: string;
+  name: string;
+  pii_mode: PiiMode;
+  transcription_model: string;
+  ai_model: string;
+  choices: ProcessingChoices;
 }
 /** The transcription choice meaning "no transcript: the AI audits the recording directly". */
 export const NO_TRANSCRIPTION = "none";
@@ -61,9 +70,6 @@ export interface Call {
   audit_hrd_total: number | null;
   /** Recording + transcript removed by retention (results are kept). */
   media_purged: boolean;
-  /** What processed the call ("none" = audited from the recording). null = older call. */
-  transcription_model?: string | null;
-  ai_model?: string | null;
 }
 export interface ReportItem {
   id: string;
@@ -722,12 +728,12 @@ export const api = {
     }),
   // Super-admin only: PII level, transcription model and AI model. Omitted fields are kept;
   // each applies to calls processed afterwards. 409 = a combination that cannot work.
+  getProcessSettings: (pid: string) => req<ProcessSettings>(`/portfolios/${pid}/settings`),
   updatePortfolioSettings: (pid: string, settings: PortfolioSettings) =>
-    req<Portfolio>(`/portfolios/${pid}/settings`, {
+    req<ProcessSettings>(`/portfolios/${pid}/settings`, {
       method: "PATCH",
       body: JSON.stringify(settings),
     }),
-  processingChoices: () => req<ProcessingChoices>("/processing-choices"),
   // Per-portfolio user accounts (super admin).
   listPortfolioUsers: (pid: string) => req<PortfolioUser[]>(`/portfolios/${pid}/users`),
   createPortfolioUser: (pid: string, email: string, password: string, role: string) =>

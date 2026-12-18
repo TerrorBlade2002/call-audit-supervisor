@@ -422,7 +422,7 @@ class StubAnswerer:
         calls = digest.count("CALL | ")
         return (
             f"**Demo answer (no AI key configured).** {calls} audited call(s) are in scope "
-            f"({scope}). With a Gemini key set, this box answers questions such as "
+            f"({scope}). Once the AI is configured, this box answers questions such as "
             f"\"{question.strip()[:120]}\" from those audits."
         )
 

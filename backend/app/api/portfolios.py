@@ -25,6 +25,7 @@ from app.processing import (
     NO_TRANSCRIPTION,
     TRANSCRIPTION_CHOICES,
     ai_model_or_default,
+    transcribes,
 )
 from app.rbac import Action, Role
 from app.schemas import (
@@ -37,6 +38,7 @@ from app.schemas import (
     PortfolioUserCreate,
     PortfolioUserOut,
     ProcessingChoicesOut,
+    ProcessSettingsOut,
 )
 from app.security import CurrentUser
 
@@ -114,8 +116,32 @@ def _with_role(portfolio: Portfolio, role: str | None) -> PortfolioOut:
         created_at=portfolio.created_at,
         my_role=role,
         pii_mode=portfolio.pii_mode,
-        transcription_model=portfolio.transcription_model or DEFAULT_TRANSCRIPTION,
+        transcribes=transcribes(portfolio.transcription_model),
+    )
+
+
+def _choices() -> ProcessingChoicesOut:
+    return ProcessingChoicesOut(
+        transcription=[
+            ChoiceOut(value=v, label=label, description=desc, default=v == DEFAULT_TRANSCRIPTION)
+            for v, (label, desc) in TRANSCRIPTION_CHOICES.items()
+        ],
+        ai_models=[
+            ChoiceOut(value=v, label=label, description=desc, default=v == DEFAULT_AI_MODEL)
+            for v, (label, desc) in AI_MODEL_CHOICES.items()
+        ],
+    )
+
+
+def _settings_out(portfolio: Portfolio) -> ProcessSettingsOut:
+    stt = portfolio.transcription_model
+    return ProcessSettingsOut(
+        portfolio_id=portfolio.id,
+        name=portfolio.name,
+        pii_mode=portfolio.pii_mode,
+        transcription_model=stt if stt in TRANSCRIPTION_CHOICES else DEFAULT_TRANSCRIPTION,
         ai_model=ai_model_or_default(portfolio.ai_model),
+        choices=_choices(),
     )
 
 
@@ -131,19 +157,18 @@ def _check_combination(pii_mode: str, transcription_model: str) -> None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=PII_NEEDS_TRANSCRIPTION)
 
 
-@router.get("/processing-choices", response_model=ProcessingChoicesOut)
-async def processing_choices(_user: CurrentUser) -> ProcessingChoicesOut:
-    """The transcription and AI models an admin can choose for a portfolio."""
-    return ProcessingChoicesOut(
-        transcription=[
-            ChoiceOut(value=v, label=label, description=desc, default=v == DEFAULT_TRANSCRIPTION)
-            for v, (label, desc) in TRANSCRIPTION_CHOICES.items()
-        ],
-        ai_models=[
-            ChoiceOut(value=v, label=label, description=desc, default=v == DEFAULT_AI_MODEL)
-            for v, (label, desc) in AI_MODEL_CHOICES.items()
-        ],
-    )
+@router.get("/portfolios/{pid}/settings", response_model=ProcessSettingsOut)
+async def get_settings(
+    pid: uuid.UUID,
+    _ctx: Annotated[AuthContext, Depends(authorize(Action.PORTFOLIO_DELETE))],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ProcessSettingsOut:
+    """This portfolio's processing settings and the choices (super admin only: the one place
+    model names are shown)."""
+    portfolio = await session.get(Portfolio, pid)
+    if portfolio is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="portfolio not found")
+    return _settings_out(portfolio)
 
 
 @router.patch("/portfolios/{pid}", response_model=PortfolioOut)
@@ -193,13 +218,13 @@ async def set_pii_mode(
     return _with_role(portfolio, "ADMIN")
 
 
-@router.patch("/portfolios/{pid}/settings", response_model=PortfolioOut)
+@router.patch("/portfolios/{pid}/settings", response_model=ProcessSettingsOut)
 async def update_settings(
     pid: uuid.UUID,
     body: PortfolioSettingsUpdate,
     ctx: Annotated[AuthContext, Depends(authorize(Action.PORTFOLIO_DELETE))],
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> PortfolioOut:
+) -> ProcessSettingsOut:
     """Set this portfolio's processing settings (super admin only): PII redaction level,
     transcription model and AI model. Omitted fields keep their value. Each takes effect for
     calls processed after this returns; calls already processed keep their results, and each
@@ -223,7 +248,7 @@ async def update_settings(
             entity="portfolio", entity_id=pid, meta={"from": previous, "to": value},
         )
     await session.commit()
-    return _with_role(portfolio, "ADMIN")
+    return _settings_out(portfolio)
 
 
 @router.delete("/portfolios/{pid}", status_code=status.HTTP_204_NO_CONTENT)

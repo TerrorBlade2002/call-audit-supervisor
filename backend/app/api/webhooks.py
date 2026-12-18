@@ -57,7 +57,11 @@ async def assemblyai_webhook(
             )
         await session.commit()
     elif status_str == "error":
-        await queue.fail_by_transcript(session, transcript_id, reason="AssemblyAI returned error")
+        await queue.fail_by_transcript(
+            session,
+            transcript_id,
+            reason="The transcription service returned an error for this recording.",
+        )
         await session.commit()
     # Any other status (queued/processing) or redelivery → benign no-op.
     return {"ok": True}

@@ -30,7 +30,7 @@ from app.kb.extract import sha256_hex
 from app.kb.formats import kind_for
 from app.kb.validate import check_document
 from app.models import Document
-from app.processing import get_processing_settings
+from app.processing import get_processing_settings, public_text
 from app.rbac import Action
 from app.schemas import DocumentOut, KbRejectedOut, KbUploadOut, RenameRequest
 from app.storage import build_storage, kb_key
@@ -96,11 +96,13 @@ async def upload_kb(
                 log.warning("kb.ai_check_unavailable", filename=filename, error=str(exc))
                 warnings.append(
                     f"{filename}: added, but the AI read-check couldn't run right now "
-                    f"({exc}). The document will still be attached to calls."
+                    f"({public_text(str(exc))}). The document will still be attached to calls."
                 )
             else:
                 if problem is not None:
-                    rejected.append(KbRejectedOut(filename=filename, reason=problem))
+                    rejected.append(
+                        KbRejectedOut(filename=filename, reason=public_text(problem) or problem)
+                    )
                     continue
         key = kb_key(pid, filename)
         await storage.put_kb(key, data, check.mime_type)

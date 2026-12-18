@@ -25,6 +25,7 @@ from app.models import Agent, Call, CallAudit, Job, JobState, Report
 from app.notifier import PgNotifier
 from app.orchestration import queue
 from app.pagination import Page, set_page_headers
+from app.processing import public_text
 from app.rbac import Action
 from app.schemas import CallOut, CallRegisterRequest, CallRegisterResponse, UploadQuotaOut
 from app.storage import build_storage
@@ -301,14 +302,16 @@ async def _load_calls(session: AsyncSession, ids: list[uuid.UUID]) -> list[CallO
 
 
 def _clean_error(raw: str | None) -> str | None:
-    """Strip the engine's internal prefixes so the UI shows just the human reason."""
+    """Strip the engine's internal prefixes so the UI shows just the human reason, with
+    model and vendor names replaced (raw provider errors often quote the model)."""
     if not raw:
         return None
     for prefix in ("fatal: ", "max attempts (", "RetryableError: "):
         if raw.startswith(prefix):
             # "max attempts (5) exhausted: <reason>" → keep the reason after the colon.
-            return raw.split(": ", 1)[1] if ": " in raw else raw
-    return raw
+            raw = raw.split(": ", 1)[1] if ": " in raw else raw
+            break
+    return public_text(raw)
 
 
 def _to_call_out(
@@ -350,6 +353,4 @@ def _to_call_out(
         audit_hrd_failed=audit.hrd_failed if audit is not None else None,
         audit_hrd_total=audit.hrd_total if audit is not None else None,
         media_purged=call.media_purged_at is not None,
-        transcription_model=call.transcription_model,
-        ai_model=call.ai_model,
     )

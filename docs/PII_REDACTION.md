@@ -1,7 +1,7 @@
 # PII Redaction (NFR6)
 
 > **Set per portfolio by a super admin**, not globally. Portfolios → hover a portfolio →
-> **PII**. Three levels: `OFF` (default), `TRANSCRIPT`, `TRANSCRIPT_AND_RECORDING`. The level
+> **Settings** (opens the process's Settings page) → **PII redaction**. Three levels: `OFF` (default), `TRANSCRIPT`, `TRANSCRIPT_AND_RECORDING`. The level
 > is read when a call is *processed*, so a change governs every call processed after it;
 > calls already processed are untouched.
 
@@ -37,7 +37,7 @@ to `FAILED` rather than storing PII — failing loudly is the correct outcome he
 
 ## Speech model
 
-Each process chooses its transcription model in **Admin → Processes → Settings**, and every
+Each process chooses its transcription model on its **Settings** page, and every
 request names it explicitly (`speech_models`) rather than relying on the account default:
 
 | Choice | `speech_models` sent | Notes |

@@ -46,7 +46,10 @@ async def _portfolio(client: AsyncClient, headers: dict[str, str]) -> str:
 # --- the admin API --------------------------------------------------------------------------
 async def test_the_choices_offered(client: AsyncClient) -> None:
     headers = await _admin(client)
-    body = (await client.get("/processing-choices", headers=headers)).json()
+    pid = await _portfolio(client, headers)
+    resp = await client.get(f"/portfolios/{pid}/settings", headers=headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()["choices"]
     assert [c["value"] for c in body["transcription"]] == [
         "assemblyai-stt-3-7", "universal-2", "none",
     ]
@@ -58,8 +61,10 @@ async def test_the_choices_offered(client: AsyncClient) -> None:
 async def test_new_processes_use_the_defaults(client: AsyncClient) -> None:
     headers = await _admin(client)
     created = (await client.post("/portfolios", json={"name": "P"}, headers=headers)).json()
-    assert created["transcription_model"] == "assemblyai-stt-3-7"
-    assert created["ai_model"] == "gemini-4-hydrogen"
+    assert created["transcribes"] is True
+    settings_ = (await client.get(f"/portfolios/{created['id']}/settings", headers=headers)).json()
+    assert settings_["transcription_model"] == "assemblyai-stt-3-7"
+    assert settings_["ai_model"] == "gemini-4-hydrogen"
 
 
 async def test_admin_changes_the_models(client: AsyncClient) -> None:
@@ -77,7 +82,8 @@ async def test_admin_changes_the_models(client: AsyncClient) -> None:
 
     listing = (await client.get("/portfolios", headers=headers)).json()
     mine = [p for p in listing if p["id"] == pid][0]
-    assert (mine["transcription_model"], mine["ai_model"]) == ("universal-2", "gemini-3.8-flash")
+    assert mine["transcribes"] is True
+    assert "transcription_model" not in mine and "ai_model" not in mine
     async with session_scope() as s:
         actions = set(
             await s.scalars(
@@ -126,6 +132,54 @@ async def test_unknown_models_are_rejected(client: AsyncClient, body: dict[str, 
     pid = await _portfolio(client, headers)
     resp = await client.patch(f"/portfolios/{pid}/settings", json=body, headers=headers)
     assert resp.status_code == 422
+
+
+async def test_model_names_stay_admin_only(client: AsyncClient) -> None:
+    """Model and vendor names appear only on the admin Settings page, never in the process
+    list (which every member reads), and a supervisor cannot open the settings."""
+    headers = await _admin(client)
+    pid = await _portfolio(client, headers)
+    await client.patch(
+        f"/portfolios/{pid}/settings", json={"transcription_model": "none"}, headers=headers
+    )
+    listing = await client.get("/portfolios", headers=headers)
+    for name in ("gemini", "assemblyai", "universal", "hydrogen", "flash"):
+        assert name not in listing.text.lower()
+    assert [p["transcribes"] for p in listing.json() if p["id"] == pid] == [False]
+
+    sup = await client.post("/auth/dev-login", json={"email": "sup@example.com"})
+    resp = await client.get(
+        f"/portfolios/{pid}/settings",
+        headers={"Authorization": f"Bearer {sup.json()['access_token']}"},
+    )
+    assert resp.status_code in (401, 403)
+    assert (await client.get("/processing-choices", headers=headers)).status_code == 404
+
+
+def test_calls_do_not_carry_model_names() -> None:
+    from app.schemas import CallOut
+
+    assert "transcription_model" not in CallOut.model_fields
+    assert "ai_model" not in CallOut.model_fields
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"),
+    [
+        (
+            "max attempts (5) exhausted: 404 NOT_FOUND. models/gemini-4-hydrogen is not found",
+            "404 NOT_FOUND. the AI model is not found",
+        ),
+        ("fatal: Gemini 3.8 Flash refused the request", "the AI refused the request"),
+        ("AssemblyAI returned error", "the transcription service returned error"),
+        ("model universal-2 unavailable", "model the transcription model unavailable"),
+        ("The recording could not be read.", "The recording could not be read."),
+    ],
+)
+def test_errors_shown_to_users_name_no_models(raw: str, shown: str) -> None:
+    from app.api.calls import _clean_error
+
+    assert _clean_error(raw) == shown
 
 
 async def test_only_a_super_admin_changes_the_models(client: AsyncClient) -> None:

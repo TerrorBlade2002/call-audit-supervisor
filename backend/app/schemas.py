@@ -47,8 +47,9 @@ class PortfolioOut(ORMModel):
     created_at: datetime
     my_role: str | None = None  # caller's role here: ADMIN / SUPERVISOR / AGENT / …
     pii_mode: str = "OFF"  # OFF | TRANSCRIPT | TRANSCRIPT_AND_RECORDING (admin-set)
-    transcription_model: str = "assemblyai-stt-3-7"  # admin-set; "none" = no transcript
-    ai_model: str = "gemini-4-hydrogen"  # admin-set Gemini model for every AI step
+    # False when the process is set to no transcription (the AI audits from the recording).
+    # Which models a process uses is admin-only: see ProcessSettingsOut.
+    transcribes: bool = True
 
 
 PiiModeValue = Literal["OFF", "TRANSCRIPT", "TRANSCRIPT_AND_RECORDING"]
@@ -83,6 +84,18 @@ class ProcessingChoicesOut(BaseModel):
 
     transcription: list[ChoiceOut]
     ai_models: list[ChoiceOut]
+
+
+class ProcessSettingsOut(BaseModel):
+    """A process's processing settings and the choices, for the admin Settings page only
+    (the one place model names are shown)."""
+
+    portfolio_id: uuid.UUID
+    name: str
+    pii_mode: str
+    transcription_model: str
+    ai_model: str
+    choices: ProcessingChoicesOut
 
 
 class MemberAssign(BaseModel):
@@ -171,10 +184,8 @@ class CallOut(ORMModel):
     audit_hrd_total: int | None = None
     # True once retention has removed the recording + transcript (results are kept).
     media_purged: bool = False
-    # What processed the call: the speech model ("none" = audited from the recording with no
-    # transcript) and the Gemini model of the latest AI pass. None = not recorded (older call).
-    transcription_model: str | None = None
-    ai_model: str | None = None
+    # Which models processed a call is recorded on the call row and in the logs, but never
+    # returned here: model names are admin-only (process Settings).
 
 
 class CallRegisterResponse(BaseModel):

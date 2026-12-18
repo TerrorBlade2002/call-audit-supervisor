@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, NO_TRANSCRIPTION, type Portfolio } from "../lib/api";
+import { api, ApiError, type Portfolio } from "../lib/api";
 import { useToasts } from "../lib/toast";
 
 // Largest single request the deployment will carry. Recordings are uploaded one per request, so
@@ -80,7 +80,7 @@ export function UploadDialog({
         .find((p) => p.id === portfolioId),
     [qc, portfolioId],
   );
-  const noTranscript = portfolio?.transcription_model === NO_TRANSCRIPTION;
+  const noTranscript = portfolio?.transcribes === false;
   const options = OPTIONS.filter((o) => !(noTranscript && o.value === "RAW_ONLY"));
   const [option, setOption] = useState<string>("FULL");
   const [checklistId, setChecklistId] = useState<string>("");

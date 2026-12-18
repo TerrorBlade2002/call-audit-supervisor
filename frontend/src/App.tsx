@@ -22,6 +22,7 @@ import { ObjectionsPanel } from "./components/ObjectionsPanel";
 import { PromptBuilder } from "./components/PromptBuilder";
 import { ScorecardBuilder } from "./components/ScorecardBuilder";
 import { TranscriptsPanel } from "./components/TranscriptsPanel";
+import { ProcessSettingsPage } from "./components/ProcessSettingsPage";
 import { UsersPanel } from "./components/UsersPanel";
 import { Toaster } from "./components/Toaster";
 import { api } from "./lib/api";
@@ -137,11 +138,12 @@ export function App() {
   const insights = params.get("insights");
   const auditCall = params.get("audit");
   const scorecard = params.get("scorecard");
+  const settingsView = params.get("settings");
 
   // Selection lives in the URL (§11), so panes deep-link and the back button works.
   const VIEWS = [
     "report", "checklist", "kb", "activity", "objections", "transcripts", "prompts", "summary",
-    "lifecycle", "users", "dashboard", "insights", "audit", "scorecard",
+    "lifecycle", "users", "dashboard", "insights", "audit", "scorecard", "settings",
   ] as const;
   const select = (next: {
     pid?: string;
@@ -160,6 +162,7 @@ export function App() {
     insights?: string;
     audit?: string;
     scorecard?: string;
+    settings?: string;
   }) => {
     const p = new URLSearchParams(params);
     if ("pid" in next) {
@@ -192,7 +195,8 @@ export function App() {
   // portfolio → folders → calls drill-down (which gets the breadcrumb).
   const inPanel =
     !!activity || !!lifecycle || !!promptsView || !!objections || !!transcripts || !!kb ||
-    !!checklist || !!reportId || !!summary || !!users || !!auditCall || !!scorecard;
+    !!checklist || !!reportId || !!summary || !!users || !!auditCall || !!scorecard ||
+    !!settingsView;
   const showCrumb = !inPanel && !!pid;
   // The process-level tabs. Dashboard and Insights are supervisor tools (agents only see
   // the reports of calls they can open).
@@ -229,6 +233,14 @@ export function App() {
       );
     if (transcripts && pid)
       return <TranscriptsPanel portfolioId={pid} onClose={() => select({ transcripts: undefined })} />;
+    if (settingsView && pid)
+      return (
+        <ProcessSettingsPage
+          key={pid}
+          portfolioId={pid}
+          onClose={() => select({ settings: undefined })}
+        />
+      );
     if (kb && pid) return <KbPanel portfolioId={pid} onClose={() => select({ kb: undefined })} />;
     if (checklist && pid)
       return <ChecklistBuilder portfolioId={pid} onClose={() => select({ checklist: undefined })} />;
@@ -420,6 +432,7 @@ export function App() {
                 setPinned={setPinned}
                 onSelect={(id) => select({ pid: id })}
                 onUsers={(id) => select({ pid: id, users: "1" })}
+                onSettings={(id) => select({ pid: id, settings: "1" })}
               />
             )}
           </div>

@@ -1,13 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import {
-  api,
-  ApiError,
-  NO_TRANSCRIPTION,
-  type PiiMode,
-  type Portfolio,
-  type PortfolioSettings,
-} from "../lib/api";
+import { api } from "../lib/api";
 import { useNav } from "../lib/nav";
 import { useRoles } from "../lib/roles";
 import { IconPencil, IconPin, IconPlus, IconTrash, PANE, Pager } from "./ui";
@@ -22,6 +15,7 @@ export function PortfoliosPane({
   setPinned,
   onSelect,
   onUsers,
+  onSettings,
 }: {
   selectedId: string | null;
   collapsed: boolean;
@@ -29,6 +23,7 @@ export function PortfoliosPane({
   setPinned: (v: boolean) => void;
   onSelect: (id: string) => void;
   onUsers: (id: string) => void;
+  onSettings: (id: string) => void;
 }) {
   const qc = useQueryClient();
   const [adding, setAdding] = useState(false);
@@ -36,8 +31,6 @@ export function PortfoliosPane({
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
-  // Which portfolio has its settings open (one row at a time, like rename/delete).
-  const [settingsFor, setSettingsFor] = useState<string | null>(null);
 
   const { data, isLoading, isError } = useQuery({
     queryKey: ["portfolios", offset],
@@ -203,12 +196,6 @@ export function PortfoliosPane({
                 />
                 <button className="rounded bg-[#dd9aa6] px-2 text-xs font-medium text-white">Save</button>
               </form>
-            ) : settingsFor === p.id ? (
-              <ProcessSettings
-                portfolio={p}
-                onChanged={invalidate}
-                onClose={() => setSettingsFor(null)}
-              />
             ) : confirmDelete === p.id ? (
               <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-sm">
                 <span className="truncate text-rose-700">Delete “{p.name}”?</span>
@@ -259,7 +246,7 @@ export function PortfoliosPane({
                     </button>
                     <button
                       title="Transcription model, AI model and PII redaction for this portfolio"
-                      onClick={() => setSettingsFor(p.id)}
+                      onClick={() => onSettings(p.id)}
                       className="rounded px-1 py-0.5 text-[0.7rem] font-medium text-gray-500 hover:bg-black/5 hover:text-gray-800"
                     >
                       Settings
@@ -295,143 +282,5 @@ export function PortfoliosPane({
       </div>
       <Pager offset={offset} limit={LIMIT} total={data?.total ?? 0} onPage={setOffset} />
     </aside>
-  );
-}
-
-const SELECT =
-  "w-full rounded border border-gray-300 bg-white/90 px-1.5 py-1 text-xs outline-none disabled:opacity-60";
-const LABEL = "text-[0.7rem] font-medium text-gray-600";
-
-/** A portfolio's processing settings (super admin). Each change saves at once and applies to
- *  calls processed afterwards. Combinations that cannot work are disabled with the reason. */
-function ProcessSettings({
-  portfolio: p,
-  onChanged,
-  onClose,
-}: {
-  portfolio: Portfolio;
-  onChanged: () => void;
-  onClose: () => void;
-}) {
-  const [error, setError] = useState<string | null>(null);
-  const { data: choices } = useQuery({
-    queryKey: ["processing-choices"],
-    queryFn: api.processingChoices,
-    staleTime: Infinity,
-  });
-  const save = useMutation({
-    mutationFn: (body: PortfolioSettings) => api.updatePortfolioSettings(p.id, body),
-    onSuccess: () => {
-      setError(null);
-      onChanged();
-    },
-    onError: (e) => {
-      let why = "Couldn't save the setting.";
-      if (e instanceof ApiError) {
-        try {
-          why = String(JSON.parse(e.message).detail ?? why);
-        } catch {
-          why = `${why} (${e.status})`;
-        }
-      }
-      setError(why);
-    },
-  });
-  const noTranscript = p.transcription_model === NO_TRANSCRIPTION;
-  const redacting = p.pii_mode !== "OFF";
-  const busy = save.isPending;
-  const transcription = choices?.transcription.find((c) => c.value === p.transcription_model);
-
-  return (
-    <div className="flex flex-col gap-1.5 px-2 py-1.5">
-      <span className="truncate text-xs font-semibold text-gray-700">Settings — {p.name}</span>
-
-      <label className={LABEL}>
-        Transcription model
-        <select
-          autoFocus
-          disabled={busy || !choices}
-          value={p.transcription_model}
-          onChange={(e) => save.mutate({ transcription_model: e.target.value })}
-          className={SELECT}
-        >
-          {(choices?.transcription ?? []).map((c) => (
-            <option
-              key={c.value}
-              value={c.value}
-              disabled={c.value === NO_TRANSCRIPTION && redacting}
-            >
-              {c.label}
-              {c.default ? " (default)" : ""}
-            </option>
-          ))}
-        </select>
-      </label>
-      {transcription && (
-        <span className="text-[0.65rem] leading-tight text-gray-500">
-          {transcription.description}
-        </span>
-      )}
-      {redacting && (
-        <span className="text-[0.65rem] leading-tight text-gray-500">
-          "No transcription" needs PII redaction off: redaction is done by the transcription
-          service.
-        </span>
-      )}
-
-      <label className={LABEL}>
-        AI model
-        <select
-          disabled={busy || !choices}
-          value={p.ai_model}
-          onChange={(e) => save.mutate({ ai_model: e.target.value })}
-          className={SELECT}
-        >
-          {(choices?.ai_models ?? []).map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.label}
-              {c.default ? " (default)" : ""}
-            </option>
-          ))}
-        </select>
-      </label>
-      <span className="text-[0.65rem] leading-tight text-gray-500">
-        Used for every AI step: audits, reports, Ask AI and knowledge-base checks.
-      </span>
-
-      <label className={LABEL}>
-        PII redaction
-        <select
-          disabled={busy}
-          value={p.pii_mode}
-          onChange={(e) => save.mutate({ pii_mode: e.target.value as PiiMode })}
-          className={SELECT}
-        >
-          <option value="OFF">Off — nothing redacted</option>
-          <option value="TRANSCRIPT" disabled={noTranscript}>
-            Transcript only
-          </option>
-          <option value="TRANSCRIPT_AND_RECORDING" disabled={noTranscript}>
-            Transcript + recording
-          </option>
-        </select>
-      </label>
-      {noTranscript && (
-        <span className="text-[0.65rem] leading-tight text-gray-500">
-          Redaction needs a transcription model.
-        </span>
-      )}
-
-      {error && <span className="text-[0.7rem] leading-tight text-rose-700">{error}</span>}
-      <span className="text-[0.65rem] leading-tight text-gray-500">
-        Each change applies to calls processed from now on.
-      </span>
-      <button
-        onClick={onClose}
-        className="self-end rounded border border-gray-300 px-2 py-0.5 text-[0.7rem]"
-      >
-        Close
-      </button>
-    </div>
   );
 }
