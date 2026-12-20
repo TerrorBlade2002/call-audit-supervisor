@@ -46,3 +46,14 @@ def test_fatal_error_dead_letters_immediately() -> None:
     assert isinstance(d, DeadLetter)
     assert d.attempts == 1
     assert "fatal" in d.reason
+
+
+def test_an_error_with_no_message_is_named_by_its_type() -> None:
+    """A timeout's message is empty; the reason must still say what went wrong."""
+    import httpx
+
+    d = decide_failure(
+        attempts_before=4, max_attempts=5, error=httpx.WriteTimeout(""), cfg=RateLimitSettings()
+    )
+    assert isinstance(d, DeadLetter)
+    assert d.reason == "max attempts (5) exhausted: WriteTimeout"

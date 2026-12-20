@@ -213,6 +213,15 @@ export function AuditView({
               {audit.pass_threshold}%
             </button>
           </div>
+          {audit.items.some((i) => i.needs_review) && (
+            <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-sm text-amber-800">
+              The AI flagged{" "}
+              {audit.items.filter((i) => i.needs_review).length === 1
+                ? "1 item"
+                : `${audit.items.filter((i) => i.needs_review).length} items`}{" "}
+              where the evidence was unclear. They're marked <b>needs human review</b> below.
+            </p>
+          )}
           {audit.executive_summary && (
             <p className="mt-3 text-sm leading-relaxed text-gray-700">{audit.executive_summary}</p>
           )}
@@ -427,6 +436,14 @@ export function AuditView({
                       {item.text}
                       <span className="ml-2 inline-flex items-center gap-1.5 align-middle">
                         <SeverityBadge severity={item.severity} />
+                        {item.needs_review && (
+                          <span
+                            className="rounded border border-amber-300 bg-amber-50 px-1 py-px text-[0.6rem] font-semibold uppercase tracking-wide text-amber-700"
+                            title={item.review_reason || "The AI wasn't sure about this one: please check it."}
+                          >
+                            needs human review
+                          </span>
+                        )}
                         {item.scoring === "SUBJECTIVE" && (
                           <span
                             className="text-[0.65rem] font-medium uppercase tracking-wide text-gray-400"
@@ -479,6 +496,13 @@ export function AuditView({
                         <span className="font-semibold text-gray-900">Why: </span>
                         {item.reason || "No reasoning was recorded."}
                       </p>
+                      {item.needs_review && (
+                        <p className="rounded-md border-l-2 border-amber-300 bg-amber-50/70 px-2.5 py-1.5 text-amber-800">
+                          <span className="font-semibold">Needs human review: </span>
+                          {item.review_reason || "The AI couldn't reach a confident outcome on this item."}{" "}
+                          The outcome above stands until someone checks it.
+                        </p>
+                      )}
                       {item.evidence_quote && (
                         <p className="rounded-md border-l-2 border-gray-300 bg-white px-2.5 py-1.5 text-gray-600">
                           <span className="font-semibold text-gray-800">

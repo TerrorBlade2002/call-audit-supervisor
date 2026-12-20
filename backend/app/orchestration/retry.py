@@ -34,6 +34,12 @@ class DeadLetter:
 Decision = Retry | DeadLetter
 
 
+def describe_error(error: BaseException) -> str:
+    """The error's message, or its type when it has none (a timeout's message is empty,
+    which left "max attempts (5) exhausted: " with nothing after it)."""
+    return str(error) or type(error).__name__
+
+
 def decide_failure(
     *,
     attempts_before: int,
@@ -49,10 +55,11 @@ def decide_failure(
     """
     attempts = attempts_before + 1
     if isinstance(error, FatalError):
-        return DeadLetter(reason=f"fatal: {error}", attempts=attempts)
+        return DeadLetter(reason=f"fatal: {describe_error(error)}", attempts=attempts)
     if attempts >= max_attempts:
         return DeadLetter(
-            reason=f"max attempts ({max_attempts}) exhausted: {error}", attempts=attempts
+            reason=f"max attempts ({max_attempts}) exhausted: {describe_error(error)}",
+            attempts=attempts,
         )
     delay = compute_backoff(
         attempts,

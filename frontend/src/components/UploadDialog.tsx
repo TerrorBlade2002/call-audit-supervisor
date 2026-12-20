@@ -12,30 +12,16 @@ const MAX_REQUEST_BYTES = 95 * 1024 * 1024;
 
 // The processing OPTIONs (input feature §3) — each fully determines the pipeline + which
 // inputs it needs (a checklist and/or the knowledge base).
+// "All reports" (FULL), "Feedback + ideal" (FEEDBACK_IDEAL) and "Checklist only"
+// (CHECKLIST_ONLY) are no longer offered: Quick QA audit gives the score, feedback and
+// checklist answers in one AI request. Their pipelines are kept, so calls already processed
+// that way still open, and any of them can be brought back by adding it to this list.
 const OPTIONS = [
-  {
-    value: "FULL",
-    label: "All reports",
-    desc: "Feedback + checklist + ideal + raw transcript",
-    needs: "Needs a checklist + the knowledge base",
-  },
   {
     value: "QUICK_AUDIT",
     label: "Quick QA audit",
-    desc: "QA score + short feedback + raw transcript (no detailed reports)",
+    desc: "QA score + feedback + raw transcript, in one AI pass",
     needs: "Needs a QA scorecard switched on",
-  },
-  {
-    value: "FEEDBACK_IDEAL",
-    label: "Feedback + ideal",
-    desc: "Feedback + ideal conversation + raw (no checklist)",
-    needs: "Needs the knowledge base",
-  },
-  {
-    value: "CHECKLIST_ONLY",
-    label: "Checklist only",
-    desc: "Checklist + raw transcript (no feedback / ideal)",
-    needs: "Needs a checklist",
   },
   {
     value: "RAW_ONLY",
@@ -82,7 +68,7 @@ export function UploadDialog({
   );
   const noTranscript = portfolio?.transcribes === false;
   const options = OPTIONS.filter((o) => !(noTranscript && o.value === "RAW_ONLY"));
-  const [option, setOption] = useState<string>("FULL");
+  const [option, setOption] = useState<string>("QUICK_AUDIT");
   const [checklistId, setChecklistId] = useState<string>("");
   const [kbMode, setKbMode] = useState<"all" | "specific">("all");
   const [kbDocIds, setKbDocIds] = useState<Set<string>>(new Set());

@@ -21,6 +21,8 @@ from google.genai import errors as genai_errors
 from google.genai import types
 from pydantic import BaseModel, Field
 
+from app.costs.usage import record_gemini
+
 CHECK_TIMEOUT_SECONDS = 150.0
 
 _PROMPT = (
@@ -56,30 +58,36 @@ async def ai_read_check(
         raise CheckUnavailable("the AI took too long to respond") from exc
 
 
+def _is_vertex(client: Any) -> bool:
+    return bool(getattr(getattr(client, "_api_client", None), "vertexai", False))
+
+
 async def _check(client: Any, model: str, data: bytes, mime_type: str) -> str | None:
     uploaded = None
     try:
-        uploaded = await client.aio.files.upload(
-            file=io.BytesIO(data), config=types.UploadFileConfig(mime_type=mime_type)
-        )
-        while getattr(getattr(uploaded, "state", None), "name", "") == "PROCESSING":
-            await asyncio.sleep(2)
-            uploaded = await client.aio.files.get(name=uploaded.name)
-        state = getattr(getattr(uploaded, "state", None), "name", "")
-        if state == "FAILED":
-            return (
-                "The AI couldn't process this file; it may be damaged. Re-export it and try "
-                "again."
+        if _is_vertex(client):
+            # Vertex AI has no Files API: the document goes inline, as it does on every call.
+            doc_part = types.Part.from_bytes(data=data, mime_type=mime_type)
+        else:
+            uploaded = await client.aio.files.upload(
+                file=io.BytesIO(data), config=types.UploadFileConfig(mime_type=mime_type)
             )
+            while getattr(getattr(uploaded, "state", None), "name", "") == "PROCESSING":
+                await asyncio.sleep(2)
+                uploaded = await client.aio.files.get(name=uploaded.name)
+            state = getattr(getattr(uploaded, "state", None), "name", "")
+            if state == "FAILED":
+                return (
+                    "The AI couldn't process this file; it may be damaged. Re-export it and "
+                    "try again."
+                )
+            doc_part = types.Part.from_uri(file_uri=uploaded.uri, mime_type=mime_type)
         resp = await client.aio.models.generate_content(
             model=model,
             contents=[
                 types.Content(
                     role="user",
-                    parts=[
-                        types.Part.from_uri(file_uri=uploaded.uri, mime_type=mime_type),
-                        types.Part.from_text(text=_PROMPT),
-                    ],
+                    parts=[doc_part, types.Part.from_text(text=_PROMPT)],
                 )
             ],
             config=types.GenerateContentConfig(
@@ -88,6 +96,7 @@ async def _check(client: Any, model: str, data: bytes, mime_type: str) -> str | 
                 temperature=0.0,
             ),
         )
+        record_gemini(resp, step="kb_check", model=model)
         verdict = ReadCheck.model_validate_json(resp.text or "")
         if verdict.readable:
             return None

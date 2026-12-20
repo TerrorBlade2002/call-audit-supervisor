@@ -13,13 +13,13 @@ from typing import Any, Protocol
 from google.genai import types
 
 from app.config import RateLimitSettings
+from app.costs.usage import record_gemini
 from app.judge.client import transcript_block
 from app.judge.gemini import (
     AudioRef,
     KnowledgeBase,
-    audio_part,
     kb_note,
-    kb_parts,
+    ordered_parts,
     response_schema_kwargs,
     translate_genai_error,
 )
@@ -91,14 +91,15 @@ class GeminiSubjective:
         self._retry = retry
         self._thinking = thinking_level
 
-    def _prompt(self, transcript: Transcript | None, kb: KnowledgeBase | None) -> str:
+    def _prompt(self, transcript: Transcript | None, kb: KnowledgeBase | None) -> tuple[str, str]:
+        """(static text, this call's text): see ``ordered_parts``."""
         return (
-            f"{kb_note(kb)}"
+            kb_note(kb).strip(),
             f"{transcript_block(transcript, 'diarized; data to assess')}"
             "Listen to the audio, read the transcript (if any), and cross-reference the "
             "knowledge base, "
             "then return the FEEDBACK JSON described (agent_name, summary, coaching, compliance, "
-            "feedback, objections)."
+            "feedback, objections).",
         )
 
     async def generate(
@@ -112,11 +113,8 @@ class GeminiSubjective:
         model: str | None = None,
         thinking: str | None = None,
     ) -> dict[str, Any]:
-        parts: list[types.Part] = []
-        if audio is not None:
-            parts.append(audio_part(audio))
-        parts.extend(kb_parts(kb))
-        parts.append(types.Part.from_text(text=self._prompt(transcript, kb)))
+        static, call_text = self._prompt(transcript, kb)
+        parts = ordered_parts(kb=kb, static_text=static, audio=audio, call_text=call_text)
         schema_kw = response_schema_kwargs(FeedbackOut, schema_override)
         config = types.GenerateContentConfig(
             system_instruction=_system(system_prompt),
@@ -135,6 +133,10 @@ class GeminiSubjective:
                 )
             except Exception as exc:  # noqa: BLE001
                 raise translate_genai_error(exc) from exc
+            record_gemini(
+                resp, step="feedback", model=model or self._model,
+                thinking=thinking or self._thinking,
+            )
             if not resp.text:
                 raise FatalError("empty subjective response")
             return str(resp.text)

@@ -23,13 +23,13 @@ from typing import Any, Protocol
 from google.genai import types
 
 from app.config import RateLimitSettings
+from app.costs.usage import record_gemini
 from app.judge.gemini import (
     NO_TRANSCRIPT_NOTE,
     AudioRef,
     KnowledgeBase,
-    audio_part,
     kb_note,
-    kb_parts,
+    ordered_parts,
     response_schema_kwargs,
     translate_genai_error,
 )
@@ -171,14 +171,15 @@ class GeminiJudge:
 
     def _prompt(
         self, transcript: Transcript | None, items: list[JudgeItem], kb: KnowledgeBase | None
-    ) -> str:
+    ) -> tuple[str, str]:
+        """(static text, this call's text): see ``ordered_parts``."""
         checklist = _checklist_lines(items)
         return (
-            f"{kb_note(kb)}CHECKLIST + OPTIONS + GUIDANCE (echo each id exactly):\n{checklist}\n\n"
+            f"{kb_note(kb)}CHECKLIST + OPTIONS + GUIDANCE (echo each id exactly):\n{checklist}",
             f"{transcript_block(transcript, 'diarized; data to audit')}"
             "Return JSON: {verdicts:[{checklist_item_id, raw_answer, answer(PASS|FAIL|NA), "
             "confidence(0..1), evidence_quote, evidence_offset_sec, comment, needs_review}]}. "
-            "Include exactly one verdict per checklist id."
+            "Include exactly one verdict per checklist id.",
         )
 
     async def evaluate(
@@ -193,11 +194,8 @@ class GeminiJudge:
         model: str | None = None,
         thinking: str | None = None,
     ) -> JudgeOutput:
-        parts: list[types.Part] = []
-        if audio is not None:
-            parts.append(audio_part(audio))
-        parts.extend(kb_parts(kb))
-        parts.append(types.Part.from_text(text=self._prompt(transcript, items, kb)))
+        static, call_text = self._prompt(transcript, items, kb)
+        parts = ordered_parts(kb=kb, static_text=static, audio=audio, call_text=call_text)
         schema_kw = response_schema_kwargs(JudgeOutput, schema_override)
         config = types.GenerateContentConfig(
             system_instruction=_system(system_prompt),
@@ -216,6 +214,10 @@ class GeminiJudge:
                 )
             except Exception as exc:  # noqa: BLE001 — translated to retry taxonomy
                 raise translate_genai_error(exc) from exc
+            record_gemini(
+                resp, step="checklist", model=model or self._model,
+                thinking=thinking or self._thinking,
+            )
             if not resp.text:
                 raise FatalError("empty judge response")
             return str(resp.text)

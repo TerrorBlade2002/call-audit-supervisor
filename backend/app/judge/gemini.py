@@ -1,8 +1,13 @@
 """Shared Gemini (google-genai SDK) plumbing for the judge + narrative.
 
-The SDK auto-detects Vertex from the environment; we force the **Developer API**
-(``vertexai=False``) since auth is an API key. SDK errors are translated to our
-retry/backoff error classes so the existing retry policy applies unchanged.
+The client talks to either the **Developer API** (Google AI Studio, API key) or **Vertex AI**
+(Google Cloud, service account), chosen by ``GEMINI_BACKEND``. SDK errors are translated to
+our retry/backoff error classes so the existing retry policy applies unchanged.
+
+Request order is fixed for implicit caching: everything that is the same for every call of a
+process comes first (system instruction, then the knowledge-base documents, then the
+scorecard/checklist text), and the call's own content last (recording, transcript). Gemini
+reuses a cached copy of an identical prefix at a 90-95% discount once it is long enough.
 
 Audio is handed to the agents as an ``AudioRef`` — either a **Files API reference**
 (uploaded once per job, referenced by every agent that needs it) or **inline bytes**
@@ -123,6 +128,25 @@ class KnowledgeBase:
 
 def kb_parts(kb: KnowledgeBase | None) -> list[types.Part]:
     return kb.parts() if kb and kb.files else []
+
+
+def ordered_parts(
+    *,
+    kb: KnowledgeBase | None,
+    static_text: str,
+    audio: AudioRef | None,
+    call_text: str,
+) -> list[types.Part]:
+    """A request's parts, static first so consecutive calls share a cacheable prefix:
+    knowledge-base documents, then the text that is the same for every call of the process
+    (scorecard, checklist, instructions), then this call's recording and transcript."""
+    parts = kb_parts(kb)
+    if static_text:
+        parts.append(types.Part.from_text(text=static_text))
+    if audio is not None:
+        parts.append(audio_part(audio))
+    parts.append(types.Part.from_text(text=call_text))
+    return parts
 
 
 def kb_note(kb: KnowledgeBase | None) -> str:
@@ -272,8 +296,32 @@ class GeminiFileUploader:
             pass
 
 
+def _vertex_credentials(settings: Settings) -> Any:
+    """Service-account credentials from GOOGLE_SERVICE_ACCOUNT_JSON (JSON or base64 of it);
+    None means Application Default Credentials."""
+    raw = settings.google_service_account_json.strip()
+    if not raw:
+        return None
+    import base64
+    import json
+
+    from google.oauth2 import service_account
+
+    text = raw if raw.startswith("{") else base64.b64decode(raw).decode("utf-8")
+    return service_account.Credentials.from_service_account_info(  # type: ignore[no-untyped-call]
+        json.loads(text), scopes=["https://www.googleapis.com/auth/cloud-platform"]
+    )
+
+
 def build_gemini_client(settings: Settings) -> genai.Client:
-    """Developer-API client (not Vertex). Constructed once per process."""
+    """The Gemini client for the configured backend. Constructed once per process."""
+    if settings.uses_vertex:
+        return genai.Client(
+            vertexai=True,
+            project=settings.google_cloud_project,
+            location=settings.google_cloud_location or "global",
+            credentials=_vertex_credentials(settings),
+        )
     return genai.Client(api_key=settings.gemini_api_key, vertexai=False)
 
 

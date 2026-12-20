@@ -16,6 +16,7 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.costs.usage import collect_usage, store_usage
 from app.judge.client import JudgeClient
 from app.judge.gemini import AudioUploader
 from app.judge.merged import MergedGenerator
@@ -38,7 +39,7 @@ from app.orchestration.handlers import (
     handle_transcription,
 )
 from app.orchestration.queue import ClaimedJob
-from app.orchestration.retry import DeadLetter, Retry, decide_failure
+from app.orchestration.retry import DeadLetter, Retry, decide_failure, describe_error
 from app.orchestration.stubs import SttClient
 from app.ratelimit.buckets import Limiters
 from app.ratelimit.caps import DailyCap
@@ -119,6 +120,21 @@ async def process_one(session: AsyncSession, job: ClaimedJob, deps: EngineDeps) 
     """Run a single claimed job's current step and persist the result."""
     state = JobState(job.state)
     view = _to_view(job)
+    with collect_usage() as usage:
+        new_state = await _run_step(session, job, state, view, deps)
+    # The requests were billed whether the step succeeded or not, so their cost is kept
+    # either way (committed with the step's own state change).
+    await store_usage(session, usage, portfolio_id=job.portfolio_id, call_id=job.call_id)
+
+    if new_state is not None:
+        await deps.notifier.publish(
+            session, portfolio_id=job.portfolio_id, call_id=job.call_id, state=new_state.value
+        )
+
+
+async def _run_step(
+    session: AsyncSession, job: ClaimedJob, state: JobState, view: JobView, deps: EngineDeps
+) -> JobState | None:
     try:
         if state is JobState.PENDING_TRANSCRIPTION:
             outcome = await handle_transcription(
@@ -165,14 +181,8 @@ async def process_one(session: AsyncSession, job: ClaimedJob, deps: EngineDeps) 
         # roll back so the failure-policy writes (job_error, attempts, retry/dead-letter)
         # actually commit instead of failing too (which would loop forever with no progress).
         await session.rollback()
-        new_state = await _apply_failure(session, job, state, exc, deps)
-    else:
-        new_state = await _apply_outcome(session, job, state, outcome, deps)
-
-    if new_state is not None:
-        await deps.notifier.publish(
-            session, portfolio_id=job.portfolio_id, call_id=job.call_id, state=new_state.value
-        )
+        return await _apply_failure(session, job, state, exc, deps)
+    return await _apply_outcome(session, job, state, outcome, deps)
 
 
 async def _apply_outcome(
@@ -237,11 +247,11 @@ async def _apply_failure(
         next_at = deps.now_fn() + timedelta(seconds=decision.delay)
         log.warning(
             "job.retry", job_id=str(job.id), state=state, attempt=decision.attempts,
-            delay=round(decision.delay, 2), error=str(exc),
+            delay=round(decision.delay, 2), error=describe_error(exc),
         )
         await queue.schedule_retry(
             session, job.id, attempts=decision.attempts, next_attempt_at=next_at,
-            last_error=str(exc),
+            last_error=describe_error(exc),
         )
         return None
     # DeadLetter

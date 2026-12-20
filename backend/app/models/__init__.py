@@ -22,6 +22,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     func,
@@ -698,6 +699,10 @@ class CallAudit(Base):
     # {did_well: [str], improve: [{issue, instead}],
     #  objections: [{objection, category, handling, agent_did, missing, rebuttal}]}
     feedback: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # True when the AI flagged at least one item as needing a human to confirm it.
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     created_at: Mapped[datetime] = _created_at()
 
     items: Mapped[list[CallAuditItem]] = relationship(
@@ -728,8 +733,53 @@ class CallAuditItem(Base):
     # Tracked metrics only, and only when the outcome is NO: which of the metric's reasons
     # applied ("Other" when none fitted). This is the column insights group by.
     reason_category: Mapped[str | None] = mapped_column(String(120))
+    # The AI could not reach a confident outcome after weighing everything (the evidence is
+    # genuinely ambiguous): the outcome stands, but a person should confirm it.
+    needs_review: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+    review_reason: Mapped[str | None] = mapped_column(Text)
 
     audit: Mapped[CallAudit] = relationship(back_populates="items")
+
+
+class AiUsage(Base):
+    """One billed AI request: a Gemini request or a transcription, with its cost.
+
+    Written when the job step that made the request ends (see app.costs.usage). Costs are
+    computed when the request ran, with the unit prices stored alongside, so later price
+    changes never rewrite history. Kept when a call or process is deleted (the money was
+    spent), with the link set to NULL.
+    """
+
+    __tablename__ = "ai_usage"
+    __table_args__ = (Index("ix_ai_usage_created_at", "created_at"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    portfolio_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("portfolios.id", ondelete="SET NULL"), index=True
+    )
+    call_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("calls.id", ondelete="SET NULL"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(20), nullable=False)  # gemini | assemblyai
+    # quick_audit | merged | checklist | feedback | ideal | ask_ai | kb_check | transcription
+    step: Mapped[str] = mapped_column(String(32), nullable=False)
+    model: Mapped[str] = mapped_column(String(64), nullable=False)
+    thinking_level: Mapped[str | None] = mapped_column(String(16))
+    backend: Mapped[str | None] = mapped_column(String(16))  # developer | vertex
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cached_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    thinking_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    audio_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    audio_seconds: Mapped[float | None] = mapped_column(Float)
+    cost_usd: Mapped[Any] = mapped_column(Numeric(14, 6), nullable=False, default=0)
+    # What the cached part of the input would have cost at the full input price, minus what
+    # it did cost.
+    saved_usd: Mapped[Any] = mapped_column(Numeric(14, 6), nullable=False, default=0)
+    prices: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _created_at()
 
 
 __all__ = [
@@ -762,4 +812,5 @@ __all__ = [
     "ScorecardItem",
     "CallAudit",
     "CallAuditItem",
+    "AiUsage",
 ]

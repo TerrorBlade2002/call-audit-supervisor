@@ -88,8 +88,11 @@ async def test_gemini_judge_parses_structured_output() -> None:
     assert out.verdicts[0].answer == "FAIL"
     assert out.verdicts[0].checklist_item_id == item.checklist_item_id
     assert out.objections[0].text == "I can't pay"
-    # transcript-only → a single text part
-    assert len(capture["contents"][0].parts) == 1
+    # transcript-only → the checklist (same for every call, cacheable) then the transcript
+    parts = capture["contents"][0].parts
+    assert len(parts) == 2
+    assert parts[0].text.startswith("CHECKLIST")
+    assert "TRANSCRIPT" in parts[1].text
 
 
 async def test_gemini_judge_includes_audio_part_when_provided() -> None:
@@ -104,8 +107,13 @@ async def test_gemini_judge_includes_audio_part_when_provided() -> None:
         items=[item],
         audio=AudioRef(data=b"\x00\x01audio", mime_type="audio/mp3"),
     )
-    # multimodal → audio part + text part
-    assert len(capture["contents"][0].parts) == 2
+    # multimodal → checklist text, then the recording, then the transcript: the call's own
+    # content comes after everything that is the same for every call (implicit caching)
+    parts = capture["contents"][0].parts
+    assert len(parts) == 3
+    assert parts[0].text.startswith("CHECKLIST")
+    assert parts[1].inline_data is not None
+    assert "TRANSCRIPT" in parts[2].text
 
 
 async def test_gemini_judge_uses_file_uri_when_audio_ref_is_files_api() -> None:
@@ -123,10 +131,10 @@ async def test_gemini_judge_uses_file_uri_when_audio_ref_is_files_api() -> None:
             file_name="files/abc",
         ),
     )
-    first = capture["contents"][0].parts[0]
-    assert first.file_data is not None
-    assert first.file_data.file_uri.endswith("files/abc")
-    assert first.inline_data is None
+    audio = capture["contents"][0].parts[1]
+    assert audio.file_data is not None
+    assert audio.file_data.file_uri.endswith("files/abc")
+    assert audio.inline_data is None
 
 
 def test_audio_part_prefers_uri_over_inline_bytes() -> None:

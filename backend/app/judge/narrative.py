@@ -16,13 +16,13 @@ from typing import Any, Protocol
 from google.genai import types
 
 from app.config import RateLimitSettings
+from app.costs.usage import record_gemini
 from app.judge.client import transcript_block
 from app.judge.gemini import (
     AudioRef,
     KnowledgeBase,
-    audio_part,
     kb_note,
-    kb_parts,
+    ordered_parts,
     response_schema_kwargs,
     translate_genai_error,
 )
@@ -115,7 +115,8 @@ class GeminiNarrative:
         verdicts: list[VerdictSummary],
         subjective: dict[str, Any],
         kb: KnowledgeBase | None,
-    ) -> str:
+    ) -> tuple[str, str]:
+        """(static text, this call's text): see ``ordered_parts``."""
         findings = "\n".join(
             f"- [{v.section}] {v.text}: {v.answer or 'N/A'} | evidence: "
             f"{v.evidence_quote or '—'} | note: {v.comment or ''}"
@@ -124,11 +125,11 @@ class GeminiNarrative:
         n_fail = sum(1 for v in verdicts if v.answer == "FAIL")
         subj = subjective.get("summary") or subjective.get("coaching") or ""
         return (
-            f"{kb_note(kb)}"
+            kb_note(kb).strip(),
             f"SUBJECTIVE FEEDBACK (Agent 1): {subj}\n\n"
             f"EVIDENCED FINDINGS ({n_fail} FAIL):\n{findings}\n\n"
             f"{transcript_block(transcript, 'data')}"
-            "Return JSON: {already_ideal(bool), ideal_conversation:[{speaker,text}]} only."
+            "Return JSON: {already_ideal(bool), ideal_conversation:[{speaker,text}]} only.",
         )
 
     async def generate(
@@ -146,12 +147,10 @@ class GeminiNarrative:
     ) -> dict[str, Any]:
         # Text-only when there is a transcript (the conversation to rewrite is in it). With no
         # transcript the recording is the only copy of the conversation, so it is attached.
-        parts: list[types.Part] = []
-        if transcript is None and audio is not None:
-            parts.append(audio_part(audio))
-        parts.extend(kb_parts(kb))
-        parts.append(
-            types.Part.from_text(text=self._prompt(transcript, verdicts, subjective, kb))
+        static, call_text = self._prompt(transcript, verdicts, subjective, kb)
+        parts = ordered_parts(
+            kb=kb, static_text=static,
+            audio=audio if transcript is None else None, call_text=call_text,
         )
         schema_kw = response_schema_kwargs(IdealOut, schema_override)
         config = types.GenerateContentConfig(
@@ -171,6 +170,10 @@ class GeminiNarrative:
                 )
             except Exception as exc:  # noqa: BLE001
                 raise translate_genai_error(exc) from exc
+            record_gemini(
+                resp, step="ideal", model=model or self._model,
+                thinking=thinking or self._thinking,
+            )
             if not resp.text:
                 raise FatalError("empty rewriter response")
             return str(resp.text)

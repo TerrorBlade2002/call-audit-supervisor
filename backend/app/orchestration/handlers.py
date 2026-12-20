@@ -18,6 +18,7 @@ import structlog
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.costs.usage import record_transcription
 from app.judge.client import JudgeClient
 from app.judge.gemini import (
     AudioRef,
@@ -309,6 +310,12 @@ async def handle_judge(
         await queue.set_transcript_uri(session, job.call_id, uri)
         if call is not None and transcript.speech_model:
             call.transcription_model = transcript.speech_model
+        record_transcription(
+            duration_sec=transcript.duration_sec,
+            model=transcript.speech_model or (call.transcription_model if call else None),
+            pii_text=mode.redacts_transcript,
+            pii_audio=mode.redacts_recording,
+        )
     else:
         transcript = await storage.get_transcript(job.call_id)
 

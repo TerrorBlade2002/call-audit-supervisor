@@ -18,6 +18,7 @@ from app.api.audits import router as audits_router
 from app.api.auth import router as auth_router
 from app.api.calls import router as calls_router
 from app.api.checklists import router as checklists_router
+from app.api.costs import router as costs_router
 from app.api.events import router as events_router
 from app.api.insights import router as insights_router
 from app.api.kb import router as kb_router
@@ -84,3 +85,4 @@ app.include_router(summaries_router)
 app.include_router(reports_router)
 app.include_router(verification_router)
 app.include_router(admin_router)
+app.include_router(costs_router)

@@ -238,6 +238,8 @@ class AuditRowOut(BaseModel):
     executive_summary: str | None = None
     objection_count: int = 0
     call_type: str | None = None  # None = fitted none of the process's call types
+    # The AI flagged at least one item for a person to confirm.
+    needs_review: bool = False
 
 
 class ImproveOut(BaseModel):
@@ -268,6 +270,10 @@ class AuditItemOut(BaseModel):
     evidence_quote: str | None = None
     evidence_offset_sec: float | None = None
     reason: str | None = None
+    # The evidence stayed genuinely unclear: the outcome stands, a person should
+    # confirm it. review_reason says what is unclear.
+    needs_review: bool = False
+    review_reason: str | None = None
 
 
 class AuditMetricOut(BaseModel):

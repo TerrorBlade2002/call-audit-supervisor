@@ -66,8 +66,11 @@ Either way, note the DB's connection details (Railway exposes `PGUSER`, `PGPASSW
    LOG_LEVEL=INFO
    DATABASE_URL=postgresql+asyncpg://${{Postgres.PGUSER}}:${{Postgres.PGPASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/${{Postgres.PGDATABASE}}
    JWT_SECRET=<your strong secret>
-   GEMINI_API_KEY=<...>
+   GEMINI_API_KEY=<...>                 # Developer API (the default GEMINI_BACKEND)
    GEMINI_MODEL_PRIMARY=gemini-helium
+   # For Vertex AI instead: GEMINI_BACKEND=vertex, GOOGLE_CLOUD_PROJECT=<project id>,
+   # GOOGLE_CLOUD_LOCATION=global, GOOGLE_SERVICE_ACCOUNT_JSON=<service account key, base64>
+   # (set on BOTH the API and the worker)
    ASSEMBLYAI_API_KEY=<...>
    ASSEMBLYAI_WEBHOOK_SECRET=<random string>
    PUBLIC_BASE_URL=https://everest-api.up.railway.app   # set to THIS service's generated domain

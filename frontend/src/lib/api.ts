@@ -426,6 +426,72 @@ export interface AuditRow {
   objection_count: number;
   /** null = fitted none of the process's call types ("Not classified"). */
   call_type: string | null;
+  /** The AI flagged at least one item for a person to confirm. */
+  needs_review?: boolean;
+}
+export interface AiCosts {
+  days: number;
+  since: string | null;
+  prices_checked: string;
+  totals: {
+    cost: number;
+    call_cost: number;
+    transcription_cost: number;
+    ai_cost: number;
+    other_cost: number;
+    saved: number;
+    requests: number;
+    calls: number;
+    audio_minutes: number;
+    cost_per_call: number | null;
+    transcription_per_call: number | null;
+    ai_per_call: number | null;
+    cost_per_minute: number | null;
+    calls_with_audio_length: number;
+    input_tokens: number;
+    cached_tokens: number;
+    output_tokens: number;
+    thinking_tokens: number;
+    cache_hit_pct: number | null;
+    saved_pct: number | null;
+  };
+  by_process: {
+    portfolio_id: string | null;
+    name: string | null;
+    calls: number;
+    audio_minutes: number;
+    cost: number;
+    cost_per_call: number | null;
+    cost_per_minute: number | null;
+    saved: number;
+    cache_hit_pct: number | null;
+  }[];
+  by_step: {
+    step: string;
+    provider: string;
+    requests: number;
+    cost: number;
+    input_tokens: number;
+    cached_tokens: number;
+    output_tokens: number;
+    thinking_tokens: number;
+  }[];
+  by_model: { model: string; thinking_level: string | null; requests: number; cost: number }[];
+  recent_calls: {
+    call_id: string;
+    filename: string | null;
+    process: string | null;
+    processed_at: string;
+    audio_minutes: number | null;
+    transcription_cost: number;
+    ai_cost: number;
+    cost: number;
+    saved: number;
+    cache_hit_pct: number | null;
+    ai_model: string | null;
+    thinking_level: string | null;
+    transcription_model: string | null;
+  }[];
 }
 export interface AuditImprove {
   issue: string;
@@ -454,6 +520,9 @@ export interface AuditItem {
   evidence_quote: string | null;
   evidence_offset_sec: number | null;
   reason: string | null;
+  /** The AI couldn't reach a confident outcome: a person should confirm it. */
+  needs_review?: boolean;
+  review_reason?: string | null;
 }
 /** One tracked metric on one call. Empty list for viewers who may not see insights. */
 export interface AuditMetric {
@@ -993,6 +1062,8 @@ export const api = {
 
   getActivity: () => req<ActivityEntry[]>("/admin/activity"),
 
+  // AI cost dashboard (admin). days=0 = all time.
+  getAiCosts: (days: number) => req<AiCosts>(`/admin/ai-costs?days=${days}`),
   // Call lifecycle / observability (super admin).
   getLifecycle: (portfolio?: string) =>
     req<LifecycleEntry[]>(`/admin/lifecycle${portfolio ? `?portfolio=${portfolio}` : ""}`),

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.audit import record_audit
 from app.authz import AuthContext, authorize
 from app.config import settings
+from app.costs.usage import collect_usage, store_usage
 from app.db import get_session
 from app.judge.gemini import build_gemini_client
 from app.kb.ai_check import CheckUnavailable, ai_read_check
@@ -44,7 +45,7 @@ _gemini_client: Any = None
 def get_gemini_client() -> Any:
     """The Gemini client for the upload read-check (None when no key is configured)."""
     global _gemini_client
-    if _gemini_client is None and settings.gemini_api_key:
+    if _gemini_client is None and settings.gemini_configured:
         _gemini_client = build_gemini_client(settings)
     return _gemini_client
 
@@ -77,47 +78,52 @@ async def upload_kb(
     storage = build_storage(settings)
     model = (await get_processing_settings(session, pid)).ai_model
     client = get_gemini_client() if settings.kb_ai_read_check else None
-    added: list[Document] = []
-    rejected: list[KbRejectedOut] = []
-    warnings: list[str] = []
-    for f in files:
-        filename = PurePosixPath(f.filename or "document").name
-        data = await f.read()
-        check = check_document(filename, data)
-        if not check.ok or check.mime_type is None:
-            rejected.append(KbRejectedOut(filename=filename, reason=check.problem or "Unreadable."))
-            continue
-        if client is not None:
-            try:
-                problem = await ai_read_check(
-                    client=client, model=model, data=data, mime_type=check.mime_type
+    with collect_usage() as usage:
+        added: list[Document] = []
+        rejected: list[KbRejectedOut] = []
+        warnings: list[str] = []
+        for f in files:
+            filename = PurePosixPath(f.filename or "document").name
+            data = await f.read()
+            check = check_document(filename, data)
+            if not check.ok or check.mime_type is None:
+                rejected.append(
+                    KbRejectedOut(filename=filename, reason=check.problem or "Unreadable.")
                 )
-            except CheckUnavailable as exc:
-                log.warning("kb.ai_check_unavailable", filename=filename, error=str(exc))
-                warnings.append(
-                    f"{filename}: added, but the AI read-check couldn't run right now "
-                    f"({public_text(str(exc))}). The document will still be attached to calls."
-                )
-            else:
-                if problem is not None:
-                    rejected.append(
-                        KbRejectedOut(filename=filename, reason=public_text(problem) or problem)
+                continue
+            if client is not None:
+                try:
+                    problem = await ai_read_check(
+                        client=client, model=model, data=data, mime_type=check.mime_type
                     )
-                    continue
-        key = kb_key(pid, filename)
-        await storage.put_kb(key, data, check.mime_type)
-        doc = Document(
-            portfolio_id=pid, r2_uri=key, filename=filename,
-            page_count=check.page_count, sha256=sha256_hex(data),
-        )
-        session.add(doc)
-        added.append(doc)
-    await session.flush()
-    if added:
-        await record_audit(
-            session, actor_id=ctx.user.id, action="kb.upload",
-            entity="portfolio", entity_id=pid, meta={"count": len(added)},
-        )
+                except CheckUnavailable as exc:
+                    log.warning("kb.ai_check_unavailable", filename=filename, error=str(exc))
+                    warnings.append(
+                        f"{filename}: added, but the AI read-check couldn't run right now "
+                        f"({public_text(str(exc))}). The document will still be attached "
+                        "to calls."
+                    )
+                else:
+                    if problem is not None:
+                        rejected.append(
+                            KbRejectedOut(filename=filename, reason=public_text(problem) or problem)
+                        )
+                        continue
+            key = kb_key(pid, filename)
+            await storage.put_kb(key, data, check.mime_type)
+            doc = Document(
+                portfolio_id=pid, r2_uri=key, filename=filename,
+                page_count=check.page_count, sha256=sha256_hex(data),
+            )
+            session.add(doc)
+            added.append(doc)
+        await session.flush()
+        if added:
+            await record_audit(
+                session, actor_id=ctx.user.id, action="kb.upload",
+                entity="portfolio", entity_id=pid, meta={"count": len(added)},
+            )
+    await store_usage(session, usage, portfolio_id=pid)
     await session.commit()
     return KbUploadOut(
         added=[document_out(d) for d in added], rejected=rejected, warnings=warnings

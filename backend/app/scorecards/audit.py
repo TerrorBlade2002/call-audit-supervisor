@@ -32,7 +32,7 @@ from app.stt import Transcript
 
 # Hard caps on the coaching note. The prompt already asks for brevity; these make "short" a
 # guarantee rather than a hope, so one verbose response cannot bloat a supervisor's screen.
-MAX_SUMMARY_CHARS = 420
+MAX_SUMMARY_CHARS = 520
 MAX_OUTCOME_CHARS = 60
 MAX_BULLETS = 3
 MAX_BULLET_CHARS = 180
@@ -289,6 +289,8 @@ async def carry_over(
                     "evidence_offset_sec": row.evidence_offset_sec,
                     "reason": row.reason or "",
                     "reason_category": row.reason_category or "",
+                    "needs_review": row.needs_review,
+                    "review_reason": row.review_reason or "",
                 }
             )
         )
@@ -400,12 +402,15 @@ async def store_audit(
     await session.flush()
 
     by_id = {item.id: item for item in plan.items}
+    flagged = False
     for item_score in summary.items:
         item = by_id[item_score.item_id]
         found = by_item.get(item_score.item_id)
         quote: str | None = None
         offset: float | None = None
         category: str | None = None
+        review = False
+        review_reason: str | None = None
         reason: str | None
         if not item.auditable:
             reason = NON_AUDITABLE_REASON
@@ -416,6 +421,11 @@ async def store_audit(
             offset = found.evidence_offset_sec
             reason = _clip(found.reason, MAX_REASON_CHARS) or None
             category = _reason_category(item, item_score.outcome, found.reason_category)
+            review = bool(found.needs_review)
+            review_reason = (
+                _clip(found.review_reason, MAX_REASON_CHARS) or None if review else None
+            )
+        flagged = flagged or review
         session.add(
             CallAuditItem(
                 audit_id=audit.id,
@@ -427,7 +437,10 @@ async def store_audit(
                 evidence_offset_sec=offset,
                 reason=reason,
                 reason_category=category,
+                needs_review=review,
+                review_reason=review_reason,
             )
         )
+    audit.needs_review = flagged
     await session.flush()
     return audit

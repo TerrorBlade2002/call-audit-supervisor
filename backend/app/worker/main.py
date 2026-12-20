@@ -84,7 +84,7 @@ def _build_stt(http: httpx.AsyncClient) -> object:
 
 def _build_judge(gclient: object) -> JudgeClient:
     if gclient is None:
-        log.warning("worker.judge_stub", reason="GEMINI_API_KEY unset")
+        log.warning("worker.judge_stub", reason="Gemini is not configured")
         return StubJudge()
     # Multimodal SDK judge (audio + transcript + thinking) on the Developer API.
     return GeminiJudge(
@@ -126,8 +126,8 @@ def _build_quick_auditor(gclient: object) -> QuickAuditor:
 
 def _build_audio_uploader(gclient: object) -> AudioUploader | None:
     """Files API uploader when Gemini is real and the flag is on; None → inline bytes."""
-    if gclient is None or not settings.gemini_use_files_api:
-        return None
+    if gclient is None or not settings.gemini_use_files_api or settings.uses_vertex:
+        return None  # Vertex AI has no Files API: recordings and documents go inline
     return GeminiFileUploader(
         client=gclient,
         retry=settings.ratelimit,
@@ -139,7 +139,7 @@ def _build_audio_uploader(gclient: object) -> AudioUploader | None:
 def build_deps(http: httpx.AsyncClient) -> EngineDeps:
     """Assemble engine dependencies. Real Gemini/AssemblyAI when keys are set, else stubs."""
     storage: StorageService = build_storage(settings)
-    gclient = build_gemini_client(settings) if settings.gemini_api_key else None
+    gclient = build_gemini_client(settings) if settings.gemini_configured else None
     return EngineDeps(
         settings=settings,
         limiters=build_limiters(settings.ratelimit),

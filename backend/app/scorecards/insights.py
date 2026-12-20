@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from google.genai import types
 
 from app.config import RateLimitSettings
+from app.costs.usage import record_gemini
 from app.judge.gemini import translate_genai_error
 from app.models import Call, CallAudit
 from app.ratelimit.backoff import FatalError, retry_async
@@ -484,6 +485,7 @@ class GeminiAnswerer:
                 )
             except Exception as exc:  # noqa: BLE001 — translated to retry taxonomy
                 raise translate_genai_error(exc) from exc
+            record_gemini(resp, step="ask_ai", model=model or self._model, thinking="LOW")
             if not resp.text:
                 raise FatalError("empty insights response")
             return str(resp.text)

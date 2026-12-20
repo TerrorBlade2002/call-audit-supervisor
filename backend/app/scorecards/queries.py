@@ -160,6 +160,7 @@ def row_to_dict(
         "executive_summary": audit.executive_summary,
         "objection_count": len(feedback.get("objections") or []),
         "call_type": audit.call_type,
+        "needs_review": audit.needs_review,
     }
 
 
@@ -822,6 +823,8 @@ async def audit_detail(
             "evidence_quote": ai.evidence_quote,
             "evidence_offset_sec": ai.evidence_offset_sec,
             "reason": ai.reason,
+            "needs_review": ai.needs_review,
+            "review_reason": ai.review_reason,
         }
         for ai, si in item_rows
         if si.kind != METRIC

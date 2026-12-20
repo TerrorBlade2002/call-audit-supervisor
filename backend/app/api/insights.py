@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.audits import build_filter, scope_label
 from app.authz import AuthContext, authorize
 from app.config import settings
+from app.costs.usage import collect_usage, store_usage
 from app.db import get_session
 from app.judge.gemini import build_gemini_client
 from app.judge.prompt_store import load_active_prompts
@@ -46,7 +47,7 @@ def get_answerer() -> insights.InsightAnswerer:
     """The answerer, built on first use (the API process otherwise never talks to Gemini)."""
     global _answerer
     if _answerer is None:
-        if settings.gemini_api_key:
+        if settings.gemini_configured:
             _answerer = insights.GeminiAnswerer(
                 client=build_gemini_client(settings),
                 model=settings.gemini_model_primary,
@@ -141,22 +142,33 @@ async def ask(
     calls = insights.build_digest(rows, lost, tracked)
     digest = f"{facts}\n\nCALLS (most recent first)\n\n{calls}"
     answerer = get_answerer()
-    try:
-        answer = await answerer.answer(
-            question=body.question.strip(),
-            digest=digest,
-            scope=scope,
-            history=[turn.model_dump() for turn in body.history],
-            # Admin-authored prompt for this box (Agent Studio): process first, then
-            # global. None = the built-in prompt.
-            system_prompt=(await load_active_prompts(session, pid)).get("insights"),
-            model=(await get_processing_settings(session, pid)).ai_model,
-        )
-    except Exception as exc:  # noqa: BLE001 — surface a clean message, not a stack trace
+    system_prompt = (await load_active_prompts(session, pid)).get("insights")
+    model = (await get_processing_settings(session, pid)).ai_model
+    with collect_usage() as usage:
+        try:
+            answer = await answerer.answer(
+                question=body.question.strip(),
+                digest=digest,
+                scope=scope,
+                history=[turn.model_dump() for turn in body.history],
+                # Admin-authored prompt for this box (Agent Studio): process first, then
+                # global. None = the built-in prompt.
+                system_prompt=system_prompt,
+                model=model,
+            )
+        except Exception as exc:  # noqa: BLE001 — surface a clean message, not a stack trace
+            answer = None
+            failure: Exception | None = exc
+        else:
+            failure = None
+    # Billed whether or not an answer came back.
+    await store_usage(session, usage, portfolio_id=pid)
+    await session.commit()
+    if failure is not None or answer is None:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="The AI could not answer right now. Please try again in a moment.",
-        ) from exc
+        ) from failure
     return AskOut(
         answer=answer.strip(),
         calls_considered=len(rows),

@@ -28,6 +28,10 @@ _STATUS_MAP: dict[str, TranscriptStatus] = {
 }
 
 
+#: Sending a whole recording takes as long as the upload link allows; 30 s is too short for a
+#: large WAV on a slow uplink.
+UPLOAD_TIMEOUT = httpx.Timeout(30.0, write=600.0, read=120.0)
+
 class AssemblyAIClient:
     def __init__(
         self,
@@ -75,10 +79,13 @@ class AssemblyAIClient:
         *,
         json: dict[str, Any] | None = None,
         content: bytes | None = None,
+        http_timeout: httpx.Timeout | None = None,
     ) -> dict[str, Any]:
         async def _do() -> dict[str, Any]:
+            extra: dict[str, Any] = {"timeout": http_timeout} if http_timeout else {}
             resp = await self._client.request(
-                method, f"{self._base}{path}", headers=self._headers, json=json, content=content
+                method, f"{self._base}{path}", headers=self._headers, json=json,
+                content=content, **extra,
             )
             retry_after = resp.headers.get("retry-after")
             classify_http_status(
@@ -152,7 +159,9 @@ class AssemblyAIClient:
     async def upload_audio(self, data: bytes) -> str:
         """Upload recording bytes to the provider (for storage that has no public URL, i.e.
         local development); returns the provider-hosted URL to submit."""
-        out = await self._request("POST", "/v2/upload", content=data)
+        out = await self._request(
+            "POST", "/v2/upload", content=data, http_timeout=UPLOAD_TIMEOUT
+        )
         return str(out["upload_url"])
 
     async def poll(self, *, transcript_id: str) -> TranscriptStatus:

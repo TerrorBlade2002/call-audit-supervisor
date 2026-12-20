@@ -143,12 +143,37 @@ class Settings(BaseSettings):
         default=DEFAULT_PII_SUB, alias="ASSEMBLYAI_REDACT_PII_SUB"
     )
 
+    @property
+    def uses_vertex(self) -> bool:
+        return self.gemini_backend.strip().lower() == "vertex"
+
+    @property
+    def gemini_configured(self) -> bool:
+        """Whether real Gemini calls can be made (else the stubs are used)."""
+        return bool(self.google_cloud_project) if self.uses_vertex else bool(self.gemini_api_key)
+
+    @property
+    def vertex_regional(self) -> bool:
+        return self.uses_vertex and self.google_cloud_location.strip().lower() != "global"
+
     def speech_models(self) -> list[str]:
         return parse_csv_setting(self.assemblyai_speech_models, DEFAULT_SPEECH_MODELS)
 
     def pii_policies(self) -> list[str]:
         return parse_csv_setting(self.assemblyai_redact_pii_policies, DEFAULT_PII_POLICIES)
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
+    # Which Gemini service is called: "developer" (Google AI Studio, GEMINI_API_KEY) or
+    # "vertex" (Google Cloud Vertex AI, a service account). Same models and prompts, and the
+    # same prices on the global endpoint. Vertex has no Files API, so recordings and
+    # knowledge-base documents are sent inline with each request.
+    gemini_backend: str = Field(default="developer", alias="GEMINI_BACKEND")
+    google_cloud_project: str = Field(default="", alias="GOOGLE_CLOUD_PROJECT")
+    # "global" is the cheapest endpoint; a region (e.g. "europe-west4") keeps processing in
+    # that region at 10% more.
+    google_cloud_location: str = Field(default="global", alias="GOOGLE_CLOUD_LOCATION")
+    # The service account key, as its JSON text or base64 of it. Empty = the machine's
+    # Application Default Credentials (gcloud auth application-default login, locally).
+    google_service_account_json: str = Field(default="", alias="GOOGLE_SERVICE_ACCOUNT_JSON")
     # Drives all four judge agents (checklist, merged, feedback, ideal rewriter). Flash is the
     # §14.3 cost lever: it keeps the multimodal audio input, structured outputs and thinking
     # the agents rely on, at a fraction of Pro's per-token price. It is also STABLE, where

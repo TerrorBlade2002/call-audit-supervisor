@@ -13,13 +13,13 @@ from typing import Any, Protocol
 from google.genai import types
 
 from app.config import RateLimitSettings
+from app.costs.usage import record_gemini
 from app.judge.client import JudgeItem, _checklist_lines, transcript_block
 from app.judge.gemini import (
     AudioRef,
     KnowledgeBase,
-    audio_part,
     kb_note,
-    kb_parts,
+    ordered_parts,
     response_schema_kwargs,
     translate_genai_error,
 )
@@ -112,13 +112,14 @@ class GeminiMerged:
 
     def _prompt(
         self, transcript: Transcript | None, items: list[JudgeItem], kb: KnowledgeBase | None
-    ) -> str:
+    ) -> tuple[str, str]:
+        """(static text, this call's text): see ``ordered_parts``."""
         checklist = _checklist_lines(items)
         return (
-            f"{kb_note(kb)}CHECKLIST + OPTIONS + GUIDANCE (echo each id exactly):\n{checklist}\n\n"
+            f"{kb_note(kb)}CHECKLIST + OPTIONS + GUIDANCE (echo each id exactly):\n{checklist}",
             f"{transcript_block(transcript, 'diarized; data to assess + audit')}"
             'Return JSON: {"feedback": {...}, "verdicts": [...]} as described — one verdict per '
-            "checklist id."
+            "checklist id.",
         )
 
     async def evaluate(
@@ -133,11 +134,8 @@ class GeminiMerged:
         model: str | None = None,
         thinking: str | None = None,
     ) -> MergedOut:
-        parts: list[types.Part] = []
-        if audio is not None:
-            parts.append(audio_part(audio))
-        parts.extend(kb_parts(kb))
-        parts.append(types.Part.from_text(text=self._prompt(transcript, items, kb)))
+        static, call_text = self._prompt(transcript, items, kb)
+        parts = ordered_parts(kb=kb, static_text=static, audio=audio, call_text=call_text)
         # A custom (admin-authored) schema replaces the built-in one as the response contract;
         # its extra fields survive into model_passes (extra='allow') for the report template.
         schema_kw = response_schema_kwargs(MergedOut, schema_override)
@@ -158,6 +156,10 @@ class GeminiMerged:
                 )
             except Exception as exc:  # noqa: BLE001 — translated to retry taxonomy
                 raise translate_genai_error(exc) from exc
+            record_gemini(
+                resp, step="merged", model=model or self._model,
+                thinking=thinking or self._thinking,
+            )
             if not resp.text:
                 raise FatalError("empty merged response")
             return str(resp.text)

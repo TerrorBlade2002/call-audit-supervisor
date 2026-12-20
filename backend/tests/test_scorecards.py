@@ -227,6 +227,8 @@ class _FixedAuditor:
         self._note = note
         # Tracked metrics: the reason the scripted model gives for a "NO" (ref -> label).
         self._categories: dict[str, str] = dict(note.get("categories") or {})  # type: ignore[call-overload]
+        # Items the scripted model is unsure about (ref -> what is unclear).
+        self._reviews: dict[str, str] = dict(note.get("reviews") or {})  # type: ignore[call-overload]
         self.seen: list[AuditItem] = []
         self.calls = 0
         self.system_prompt: str | None = None
@@ -276,6 +278,8 @@ class _FixedAuditor:
                     outcome=outcome,  # type: ignore[arg-type]
                     reason="because",
                     reason_category=self._categories.get(ref, ""),
+                    needs_review=ref in self._reviews,
+                    review_reason=self._reviews.get(ref, ""),
                 )
                 for ref, outcome in self._outcomes.items()
             ],
@@ -471,6 +475,40 @@ async def test_quick_audit_scores_in_code_and_stores_the_result(client: AsyncCli
 
     async with session_scope() as s:
         assert await s.scalar(select(func.count()).select_from(Report)) == 0
+
+
+async def test_an_item_the_ai_is_unsure_about_is_flagged_for_a_human(
+    client: AsyncClient,
+) -> None:
+    admin = await _login(client, "admin@example.com", as_admin=True)
+    pid = await _portfolio(client, admin)
+    await _create(client, pid, admin)
+    call_id = await _seed_call(pid)
+    auditor = _FixedAuditor(
+        {"Q1": "YES", "Q2": "YES", "Q3": "YES"},
+        reviews={"Q2": "The disclosure is partly inaudible at 0:41."},
+    )
+    await _run(pid, call_id, auditor)
+
+    detail = (await client.get(f"/portfolios/{pid}/calls/{call_id}/audit", headers=admin)).json()
+    assert detail["needs_review"] is True
+    flags = [(i["needs_review"], i["review_reason"]) for i in detail["items"]]
+    assert flags == [
+        (False, None),
+        (True, "The disclosure is partly inaudible at 0:41."),
+        (False, None),
+        (False, None),
+    ]
+    # The outcome still stands and still counts: the flag asks for a check, it scores nothing.
+    assert detail["items"][1]["outcome"] == "YES" and detail["score_pct"] == 100.0
+    rows = (await client.get(f"/portfolios/{pid}/audits", headers=admin)).json()
+    assert rows[0]["needs_review"] is True
+
+    # A re-run where the model is sure clears it.
+    await _run(pid, call_id, _FixedAuditor({"Q1": "YES", "Q2": "YES", "Q3": "YES"}))
+    detail = (await client.get(f"/portfolios/{pid}/calls/{call_id}/audit", headers=admin)).json()
+    assert detail["needs_review"] is False
+    assert not any(i["needs_review"] for i in detail["items"])
 
 
 async def test_unknown_refs_and_outcomes_from_the_model_never_cost_marks(
@@ -1182,6 +1220,76 @@ async def test_a_new_or_reworded_item_goes_back_to_the_ai_without_a_reupload(
 
     old = (await client.get(f"/portfolios/{pid}/calls/{purged}/audit", headers=admin)).json()
     assert (old["scorecard_version"], old["score_pct"]) == (1, 100.0), "left exactly as it was"
+
+
+class _SpendingAuditor(_FixedAuditor):
+    """Makes one billed AI request (as the Gemini auditor records it), then answers or fails."""
+
+    def __init__(self, *, fail: bool) -> None:
+        super().__init__({"Q1": "YES", "Q2": "YES", "Q3": "YES"})
+        self._fail = fail
+
+    async def audit(self, **kw: object) -> QuickAuditOut:  # type: ignore[override]
+        from types import SimpleNamespace
+
+        from app.costs.usage import record_gemini
+
+        record_gemini(
+            SimpleNamespace(usage_metadata=SimpleNamespace(
+                prompt_token_count=30_000, cached_content_token_count=20_000,
+                candidates_token_count=900, thoughts_token_count=1_100,
+                prompt_tokens_details=[],
+            )),
+            step="quick_audit", model="gemini-helium", thinking="MEDIUM",
+        )
+        if self._fail:
+            raise FatalError("the model gave up")
+        return await super().audit(**kw)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+async def test_the_worker_records_what_each_step_spent_even_when_it_fails(
+    client: AsyncClient, fail: bool
+) -> None:
+    from app.models import AiUsage
+
+    admin = await _login(client, "admin@example.com", as_admin=True)
+    pid = await _portfolio(client, admin)
+    await _create(client, pid, admin)
+    call_id = await _seed_call(pid)
+    async with session_scope() as s:
+        call = await s.get(Call, call_id)
+        assert call is not None
+        call.r2_transcript_uri = "stored"
+        s.add(Job(call_id=call_id, portfolio_id=uuid.UUID(pid),
+                  state=JobState.PENDING_AUDIT.value))
+    storage = FakeStorage()
+    storage.transcripts[transcript_key(call_id)] = _TRANSCRIPT
+    settings = get_settings()
+    deps = EngineDeps(
+        settings=settings,
+        limiters=build_limiters(settings.ratelimit),
+        make_daily_cap=default_make_daily_cap(settings),
+        stt=StubStt(),
+        judge=StubJudge(),
+        storage=storage,
+        quick_auditor=_SpendingAuditor(fail=fail),  # type: ignore[arg-type]
+    )
+    async with session_scope() as s:
+        claimed = await queue.claim(
+            s, worker_id="w", batch=5, lease_seconds=60,
+            claimable_states=[JobState.PENDING_AUDIT.value],
+        )
+        assert len(claimed) == 1
+        await process_one(s, claimed[0], deps)
+    async with session_scope() as s:
+        rows = (await s.scalars(select(AiUsage).where(AiUsage.call_id == call_id))).all()
+    assert [(r.step, r.cached_tokens, r.thinking_level) for r in rows] == [
+        ("quick_audit", 20_000, "MEDIUM")
+    ]
+    assert rows[0].portfolio_id == uuid.UUID(pid) and float(rows[0].cost_usd) > 0
+    # A re-audit that gives up leaves the finished call as it was; its spend is still kept.
+    assert (await _job_state(call_id)) == JobState.DONE.value
 
 
 def test_a_reworded_item_or_new_process_notes_need_the_ai_again() -> None:
