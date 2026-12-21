@@ -7,18 +7,20 @@ import { Spinner } from "../ui";
 
 /**
  * A call's transcript as a conversation: who said what, and when. Opens over the page so the
- * reader keeps their place in the audit; `focusSec` lands on the moment a piece of evidence
- * came from. The same transcript can be downloaded as a standalone HTML page or as text.
+ * reader keeps their place in the audit; `focusSec` (to `focusEndSec`) lands on the lines a
+ * piece of evidence came from, highlighted. The same transcript can be downloaded as a standalone HTML page or as text.
  */
 export function TranscriptViewer({
   portfolioId,
   callId,
   focusSec = null,
+  focusEndSec = null,
   onClose,
 }: {
   portfolioId: string;
   callId: string;
   focusSec?: number | null;
+  focusEndSec?: number | null;
   onClose: () => void;
 }) {
   const push = useToasts((s) => s.push);
@@ -38,15 +40,18 @@ export function TranscriptViewer({
     return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  // The turn that was being spoken at `focusSec` (the last one that started at or before it).
-  const focusIndex = useMemo(() => {
-    if (focusSec == null || !data) return -1;
-    let found = -1;
+  // The turn that was being spoken at `focusSec` (the last one that started at or before it),
+  // through the last turn that starts before `focusEndSec`: the lines the evidence is on.
+  const [focusIndex, focusLast] = useMemo(() => {
+    if (focusSec == null || !data) return [-1, -1];
+    let first = -1;
+    let last = -1;
     data.turns.forEach((t, i) => {
-      if (t.start_sec <= focusSec + 0.5) found = i;
+      if (t.start_sec <= focusSec + 0.5) first = i;
+      if (focusEndSec != null && t.start_sec < focusEndSec - 0.5) last = i;
     });
-    return found;
-  }, [data, focusSec]);
+    return [first, Math.max(first, last)];
+  }, [data, focusSec, focusEndSec]);
 
   useEffect(() => {
     if (focusIndex >= 0) focusRef.current?.scrollIntoView({ block: "center" });
@@ -166,11 +171,11 @@ export function TranscriptViewer({
                 {data.turns.map((t, i) => {
                   const hit = needle && t.text.toLowerCase().includes(needle);
                   if (needle && !hit) return null;
-                  const focused = i === focusIndex;
+                  const focused = focusIndex >= 0 && i >= focusIndex && i <= focusLast;
                   return (
                     <li
                       key={i}
-                      ref={focused ? focusRef : undefined}
+                      ref={i === focusIndex ? focusRef : undefined}
                       className={`grid grid-cols-[5.5rem_1fr] gap-3 border-b border-gray-100 py-2 last:border-b-0 ${
                         focused ? "-mx-2 rounded-md bg-amber-50 px-2 ring-1 ring-amber-300" : ""
                       }`}

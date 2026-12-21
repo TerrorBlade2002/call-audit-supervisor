@@ -74,20 +74,24 @@ def _system(body: str | None) -> str:
     return (body or CHECKLIST_AGENT_PROMPT) + JUDGE_OUTPUT_DIRECTIVE + IMPARTIALITY_DIRECTIVE
 
 
-def _transcript_text(transcript: Transcript) -> str:
+def _transcript_text(transcript: Transcript, *, numbered: bool = False) -> str:
     if transcript.utterances:
         return "\n".join(
-            f"[{u.speaker} @ {u.start_sec:.0f}s] {u.text}" for u in transcript.utterances
+            f"{f'L{n} ' if numbered else ''}[{u.speaker} @ {u.start_sec:.0f}s] {u.text}"
+            for n, u in enumerate(transcript.utterances, start=1)
         )
     return transcript.text
 
 
-def transcript_block(transcript: Transcript | None, label: str) -> str:
+def transcript_block(transcript: Transcript | None, label: str, *, numbered: bool = False) -> str:
     """The transcript section of an agent prompt — or, when the portfolio does not transcribe
-    calls, the instruction to judge from the recording alone."""
+    calls, the instruction to judge from the recording alone. ``numbered`` puts a line
+    number (L1, L2, ...) in front of every line, for an agent that cites lines."""
     if transcript is None:
         return NO_TRANSCRIPT_NOTE
-    return f"TRANSCRIPT ({label}):\n{_transcript_text(transcript)}\n\n"
+    if numbered and transcript.utterances:
+        label = f"{label}; each line starts with its line number, L1, L2, ..."
+    return f"TRANSCRIPT ({label}):\n{_transcript_text(transcript, numbered=numbered)}\n\n"
 
 
 def _checklist_lines(items: list[JudgeItem]) -> str:

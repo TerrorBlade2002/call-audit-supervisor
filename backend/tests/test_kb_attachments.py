@@ -369,3 +369,10 @@ def test_a_refused_document_becomes_a_plain_message() -> None:
     too_big = RuntimeError("The input token count (1200000) exceeds the maximum number of tokens")
     assert "too large" in (explain_media_error(too_big, kb=_KB, has_audio=True) or "")
     assert explain_media_error(RuntimeError("quota exceeded"), kb=_KB, has_audio=True) is None
+
+
+async def test_a_new_process_starts_with_an_empty_knowledge_base(client: AsyncClient) -> None:
+    # Every KB document goes to the AI with every call, so nothing is added that an admin
+    # did not upload for this process.
+    headers, pid = await _admin_portfolio(client)
+    assert (await client.get(f"/portfolios/{pid}/kb", headers=headers)).json() == []

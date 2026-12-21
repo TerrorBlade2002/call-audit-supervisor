@@ -7,7 +7,6 @@ import {
   Empty,
   fmtDateTime,
   fmtDuration,
-  fmtOffset,
   fmtPts,
   HandlingPill,
   HrdChip,
@@ -17,6 +16,7 @@ import {
   SECTION_TITLE,
   SeverityBadge,
 } from "./qa/shared";
+import { ClipBar, ClipChip, useClipPlayer } from "./qa/ClipPlayer";
 import { TranscriptViewer } from "./qa/TranscriptViewer";
 import { Spinner } from "./ui";
 
@@ -57,8 +57,12 @@ export function AuditView({
   const [filter, setFilter] = useState<ItemFilter>("all");
   const [open, setOpen] = useState<Set<string>>(new Set());
   const scorecardRef = useRef<HTMLDivElement>(null);
-  // null = closed; `at` = the moment to land on (an item's evidence), or null for the top.
-  const [transcript, setTranscript] = useState<{ at: number | null } | null>(null);
+  // null = closed; `at`..`end` = the stretch to land on (an item's evidence), or null for the top.
+  const [transcript, setTranscript] = useState<{ at: number | null; end?: number | null } | null>(
+    null,
+  );
+  // Plays the stretch of the recording a piece of evidence is on.
+  const player = useClipPlayer(portfolioId, callId);
 
   const recording = useMutation({
     mutationFn: () => api.downloadCallRecording(portfolioId, callId),
@@ -307,7 +311,19 @@ export function AuditView({
               <tbody>
                 {audit.objections.map((o, i) => (
                   <tr key={i} className="border-t border-gray-200/60 align-top first:border-t-0">
-                    <td className="px-4 py-2.5 font-medium text-gray-900">{o.objection}</td>
+                    <td className="px-4 py-2.5 font-medium text-gray-900">
+                      {o.objection}
+                      {o.start_sec != null && (
+                        <span className="mt-1 block">
+                          <ClipChip
+                            start={o.start_sec}
+                            end={o.end_sec}
+                            player={player}
+                            playable={!audit.media_purged}
+                          />
+                        </span>
+                      )}
+                    </td>
                     <td className="px-3 py-2.5">
                       <HandlingPill handling={o.handling} />
                     </td>
@@ -336,7 +352,6 @@ export function AuditView({
           </div>
           <ul className="border-t border-gray-200/80">
             {audit.metrics.map((m) => {
-              const at = fmtOffset(m.evidence_offset_sec);
               return (
                 <li key={m.id} className="border-b border-gray-200/60 px-4 py-2.5 last:border-b-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -353,13 +368,20 @@ export function AuditView({
                   {m.reason && <p className="mt-1 text-sm text-gray-700">{m.reason}</p>}
                   {m.evidence_quote && (
                     <p className="mt-1.5 rounded-md border-l-2 border-gray-300 bg-white px-2.5 py-1.5 text-sm text-gray-600">
-                      <span className="font-semibold text-gray-800">
-                        Evidence{at ? ` @ ${at}` : ""}:{" "}
-                      </span>
-                      “{m.evidence_quote}”
+                      <span className="font-semibold text-gray-800">Evidence </span>
+                      <ClipChip
+                        start={m.evidence_offset_sec}
+                        end={m.evidence_end_sec}
+                        player={player}
+                        playable={!audit.media_purged}
+                      />
+                      <span className="font-semibold text-gray-800">: </span>“{m.evidence_quote}”
+                      {m.quote_verified === false && <NotVerbatim />}
                       {canViewTranscript && !audit.media_purged && (
                         <button
-                          onClick={() => setTranscript({ at: m.evidence_offset_sec })}
+                          onClick={() =>
+                            setTranscript({ at: m.evidence_offset_sec, end: m.evidence_end_sec })
+                          }
                           className="ml-2 whitespace-nowrap text-xs font-medium text-[#c0567f] hover:underline"
                         >
                           Open in transcript
@@ -420,8 +442,10 @@ export function AuditView({
           <ul className="border-t border-gray-200/80">
             {shown.map((item) => {
               const isOpen = open.has(item.id);
-              const at = fmtOffset(item.evidence_offset_sec);
               const number = audit.items.indexOf(item) + 1;
+              // Marks lost or flagged: show where in the call without opening the item.
+              const pinned =
+                (lostMarks(item) || item.needs_review) && item.evidence_offset_sec != null;
               return (
                 <li key={item.id} className="border-b border-gray-200/60 last:border-b-0">
                   <button
@@ -463,6 +487,15 @@ export function AuditView({
                       </span>
                     </span>
                     <span className="flex shrink-0 items-center gap-3">
+                      {pinned && (
+                        <ClipChip
+                          start={item.evidence_offset_sec}
+                          end={item.evidence_end_sec}
+                          player={player}
+                          playable={!audit.media_purged}
+                          inline
+                        />
+                      )}
                       <OutcomePill outcome={item.outcome} />
                       <span
                         className="w-14 text-right text-sm tabular-nums text-gray-700"
@@ -501,17 +534,39 @@ export function AuditView({
                           <span className="font-semibold">Needs human review: </span>
                           {item.review_reason || "The AI couldn't reach a confident outcome on this item."}{" "}
                           The outcome above stands until someone checks it.
+                          {item.evidence_offset_sec != null && (
+                            <span className="ml-1.5 inline-block">
+                              <ClipChip
+                                start={item.evidence_offset_sec}
+                                end={item.evidence_end_sec}
+                                player={player}
+                                playable={!audit.media_purged}
+                                label="Listen"
+                              />
+                            </span>
+                          )}
                         </p>
                       )}
                       {item.evidence_quote && (
                         <p className="rounded-md border-l-2 border-gray-300 bg-white px-2.5 py-1.5 text-gray-600">
-                          <span className="font-semibold text-gray-800">
-                            Evidence{at ? ` @ ${at}` : ""}:{" "}
-                          </span>
-                          “{item.evidence_quote}”
+                          <span className="font-semibold text-gray-800">Evidence </span>
+                          <ClipChip
+                            start={item.evidence_offset_sec}
+                            end={item.evidence_end_sec}
+                            player={player}
+                            playable={!audit.media_purged}
+                          />
+                          <span className="font-semibold text-gray-800">: </span>“
+                          {item.evidence_quote}”
+                          {item.quote_verified === false && <NotVerbatim />}
                           {canViewTranscript && !audit.media_purged && (
                             <button
-                              onClick={() => setTranscript({ at: item.evidence_offset_sec })}
+                              onClick={() =>
+                                setTranscript({
+                                  at: item.evidence_offset_sec,
+                                  end: item.evidence_end_sec,
+                                })
+                              }
                               className="ml-2 whitespace-nowrap text-xs font-medium text-[#c0567f] hover:underline"
                             >
                               Open in transcript
@@ -532,14 +587,29 @@ export function AuditView({
           Monitor-only items are judged and shown, but never counted.
         </p>
       </section>
+      <ClipBar player={player} />
       {transcript && (
         <TranscriptViewer
           portfolioId={portfolioId}
           callId={callId}
           focusSec={transcript.at}
+          focusEndSec={transcript.end ?? null}
           onClose={() => setTranscript(null)}
         />
       )}
     </div>
+  );
+}
+
+/** The quote could not be found word for word in the transcript (paraphrased, or heard in
+ * the recording but transcribed differently). The time still points at the right place. */
+function NotVerbatim() {
+  return (
+    <span
+      className="ml-1.5 text-xs text-gray-400"
+      title="The AI's quote isn't word for word in the transcript. The time still shows where it is."
+    >
+      (not word for word in the transcript)
+    </span>
   );
 }

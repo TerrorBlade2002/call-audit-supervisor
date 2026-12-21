@@ -441,8 +441,9 @@ class LocalDiskStorage:
         return self._rec_path(key).exists()
 
     def presign_audio_get(self, key: str) -> str:
-        # No real audio in stub-pipeline dev; return a clearly-inert placeholder URL.
-        return f"http://localhost:8000/_dev/no-audio/{key}"
+        # Served by the local API (app.api.dev_media) so the audit page's player works in
+        # local dev. Not reachable from outside: the transcription service gets the bytes.
+        return f"http://localhost:8000/_dev/recordings/{key}"
 
     async def put_transcript(self, call_id: uuid.UUID, transcript: Transcript) -> str:
         key = transcript_key(call_id)

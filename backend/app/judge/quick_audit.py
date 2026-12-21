@@ -25,6 +25,7 @@ from typing import Any, Literal, Protocol
 
 from google.genai import types
 from pydantic import BaseModel, Field
+from pydantic.json_schema import SkipJsonSchema
 
 from app.config import RateLimitSettings
 from app.costs.usage import record_gemini
@@ -94,8 +95,14 @@ QUICK_AUDIT_OUTPUT_DIRECTIVE = (
     "Return ONLY JSON: {executive_summary, call_outcome, agent_speaker, call_type, "
     "call_type_reason, did_well:[str], "
     "improve:[{issue, instead}], objections:[{objection, category, handling "
-    "(WELL|PARTIAL|FAILED), agent_did, missing, rebuttal}], items:[{item_id (echo exactly), "
-    "outcome (YES|NO|PARTIAL|NA|NON_AUDITABLE), evidence_quote, evidence_offset_sec, reason, "
+    "(WELL|PARTIAL|FAILED), agent_did, missing, rebuttal, lines (the first and last "
+    "transcript line numbers, from where the customer raises it to the end of the agent's "
+    "answer; [] when there is no transcript)}], items:[{item_id (echo exactly), "
+    "outcome (YES|NO|PARTIAL|NA|NON_AUDITABLE), evidence_quote, evidence_lines (the first "
+    "and last transcript line numbers that hold the evidence, e.g. [12, 15], or [12, 12] for "
+    "one line; for a needs_review item, the lines of the unclear moment; [] when there is "
+    "nothing to point to or no transcript), evidence_offset_sec (only when there is no "
+    "transcript: the second in the recording where the evidence starts), reason, "
     "reason_category (tracked metrics only; an empty string for scorecard items), "
     "needs_review (true only when the item stays genuinely unclear after you weighed "
     "everything; your outcome still stands), review_reason (when needs_review: one short "
@@ -120,7 +127,15 @@ class AuditItemResult(BaseModel):
     item_id: str
     outcome: Literal["YES", "NO", "PARTIAL", "NA", "NON_AUDITABLE"]
     evidence_quote: str = ""
+    # The transcript lines the evidence is on, as the model cited them ([first, last]).
+    evidence_lines: list[int] = Field(default_factory=list)
+    # Where the evidence starts and ends in the recording. Set in code from the transcript's
+    # own timings for the lines (see app.scorecards.evidence), never taken from the model,
+    # except without a transcript, where the start is the model's estimate.
     evidence_offset_sec: float | None = None
+    evidence_end_sec: SkipJsonSchema[float | None] = None
+    # Whether the quote was found in the transcript (None: nothing to check it against).
+    quote_verified: SkipJsonSchema[bool | None] = None
     reason: str = ""
     # Tracked metrics only: which of the metric's listed reasons explains a NO.
     reason_category: str = ""
@@ -143,6 +158,11 @@ class ObjectionRow(BaseModel):
     agent_did: str = ""
     missing: str = ""
     rebuttal: str = ""
+    # The transcript lines from the objection to the end of the agent's answer, as cited.
+    lines: list[int] = Field(default_factory=list)
+    # The same stretch in the recording, set in code from the transcript's timings.
+    start_sec: SkipJsonSchema[float | None] = None
+    end_sec: SkipJsonSchema[float | None] = None
 
 
 class QuickAuditOut(BaseModel):
@@ -275,7 +295,7 @@ class StubQuickAuditor:
                 item_id=it.ref,
                 outcome="PARTIAL" if it.ref == partial_id else "YES",
                 evidence_quote=f"Evidence for '{it.text[:40]}' observed in the call.",
-                evidence_offset_sec=0.0,
+                evidence_lines=[1, 1],
                 reason="Auto stub outcome.",
             )
             for it in lines
@@ -364,7 +384,7 @@ class GeminiQuickAuditor:
             f"{type_block}"
         ).strip()
         call_text = (
-            f"{transcript_block(transcript, 'diarized; data to audit')}"
+            f"{transcript_block(transcript, 'diarized; data to audit', numbered=True)}"
             "Return the JSON described: the short coaching note and one outcome per id."
         )
         return static, call_text

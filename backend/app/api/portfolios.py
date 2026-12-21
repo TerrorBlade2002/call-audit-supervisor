@@ -13,7 +13,6 @@ from app.audit import record_audit
 from app.authz import AuthContext, authorize, authorize_org
 from app.checklists.service import create_default_checklist
 from app.db import get_session
-from app.kb.seed import seed_default_kb
 from app.models import OrgMember, Portfolio, PortfolioMember, User
 from app.models import Role as RoleRow
 from app.pagination import Page, set_page_headers
@@ -58,9 +57,10 @@ async def create_portfolio(
     portfolio = Portfolio(name=body.name, created_by=ctx.user.id)
     session.add(portfolio)
     await session.flush()
-    # Ship the default checklist + the Everest KB with every new portfolio (FR6.1/FR5).
+    # Ship the default checklist with every new portfolio (FR6.1). The knowledge base starts
+    # empty: every document in it goes to the AI with every call, so it holds only what an
+    # admin uploads for this process.
     await create_default_checklist(session, portfolio.id)
-    await seed_default_kb(session, portfolio.id)
     await record_audit(
         session, actor_id=ctx.user.id, action="portfolio.create",
         entity="portfolio", entity_id=portfolio.id, meta={"name": body.name},

@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from sqlalchemy import text
 
+from app.api import dev_media
 from app.api.admin import router as admin_router
 from app.api.agents import router as agents_router
 from app.api.audits import router as audits_router
@@ -86,3 +87,5 @@ app.include_router(reports_router)
 app.include_router(verification_router)
 app.include_router(admin_router)
 app.include_router(costs_router)
+if dev_media.enabled(settings):
+    app.include_router(dev_media.router)

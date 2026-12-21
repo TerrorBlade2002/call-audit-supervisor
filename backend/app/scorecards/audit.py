@@ -27,6 +27,7 @@ from app.judge.prompt_store import load_active_prompts
 from app.judge.quick_audit import AuditItem, AuditItemResult, QuickAuditor, QuickAuditOut
 from app.models import CallAudit, CallAuditItem, Scorecard, ScorecardItem
 from app.scorecards import scoring
+from app.scorecards.evidence import anchor_evidence
 from app.scorecards.service import METRIC, effective_call_types, get_in_use, get_items
 from app.stt import Transcript
 
@@ -218,8 +219,9 @@ async def run_auditor(
     model: str | None = None,
     thinking: str | None = None,
 ) -> QuickAuditOut:
-    """The model call. No database access (safe to run alongside the report agents)."""
-    return await auditor.audit(
+    """The model call, with its evidence pinned to the transcript. No database access
+    (safe to run alongside the report agents)."""
+    out = await auditor.audit(
         transcript=transcript,
         items=plan.agent_items,
         audio=audio,
@@ -230,6 +232,7 @@ async def run_auditor(
         model=model,
         thinking=thinking,
     )
+    return anchor_evidence(out, transcript)
 
 
 async def carry_over(
@@ -287,6 +290,8 @@ async def carry_over(
                     "outcome": row.outcome,
                     "evidence_quote": row.evidence_quote or "",
                     "evidence_offset_sec": row.evidence_offset_sec,
+                    "evidence_end_sec": row.evidence_end_sec,
+                    "quote_verified": row.quote_verified,
                     "reason": row.reason or "",
                     "reason_category": row.reason_category or "",
                     "needs_review": row.needs_review,
@@ -337,6 +342,8 @@ def build_feedback(out: QuickAuditOut) -> dict[str, Any]:
             "agent_did": _clip(o.agent_did, MAX_CELL_CHARS),
             "missing": _clip(o.missing, MAX_CELL_CHARS),
             "rebuttal": _clip(o.rebuttal, MAX_REBUTTAL_CHARS),
+            "start_sec": o.start_sec,
+            "end_sec": o.end_sec,
         }
         for o in out.objections
         if o.objection.strip()
@@ -408,6 +415,8 @@ async def store_audit(
         found = by_item.get(item_score.item_id)
         quote: str | None = None
         offset: float | None = None
+        end: float | None = None
+        verified: bool | None = None
         category: str | None = None
         review = False
         review_reason: str | None = None
@@ -419,6 +428,8 @@ async def store_audit(
         else:
             quote = _quote(found.evidence_quote)
             offset = found.evidence_offset_sec
+            end = found.evidence_end_sec
+            verified = found.quote_verified if quote else None
             reason = _clip(found.reason, MAX_REASON_CHARS) or None
             category = _reason_category(item, item_score.outcome, found.reason_category)
             review = bool(found.needs_review)
@@ -435,6 +446,8 @@ async def store_audit(
                 possible=item_score.possible,
                 evidence_quote=quote,
                 evidence_offset_sec=offset,
+                evidence_end_sec=end,
+                quote_verified=verified,
                 reason=reason,
                 reason_category=category,
                 needs_review=review,

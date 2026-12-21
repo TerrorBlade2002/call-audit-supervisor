@@ -229,6 +229,8 @@ class _FixedAuditor:
         self._categories: dict[str, str] = dict(note.get("categories") or {})  # type: ignore[call-overload]
         # Items the scripted model is unsure about (ref -> what is unclear).
         self._reviews: dict[str, str] = dict(note.get("reviews") or {})  # type: ignore[call-overload]
+        # Evidence the scripted model cites (ref -> (quote, [first line, last line])).
+        self._evidence: dict[str, tuple[str, list[int]]] = dict(note.get("evidence") or {})  # type: ignore[call-overload]
         self.seen: list[AuditItem] = []
         self.calls = 0
         self.system_prompt: str | None = None
@@ -270,6 +272,7 @@ class _FixedAuditor:
                     objection="I cannot afford it", category="Cannot Afford", handling="FAILED",
                     agent_did="Ended the call", missing="No rebuttal",
                     rebuttal="What can you manage?",
+                    lines=list(self._note.get("objection_lines", [])),  # type: ignore[call-overload]
                 )
             ],
             items=[
@@ -280,6 +283,8 @@ class _FixedAuditor:
                     reason_category=self._categories.get(ref, ""),
                     needs_review=ref in self._reviews,
                     review_reason=self._reviews.get(ref, ""),
+                    evidence_quote=self._evidence.get(ref, ("", []))[0],
+                    evidence_lines=self._evidence.get(ref, ("", []))[1],
                 )
                 for ref, outcome in self._outcomes.items()
             ],
@@ -287,10 +292,11 @@ class _FixedAuditor:
 
 
 async def _run(
-    pid: str, call_id: uuid.UUID, auditor: object, *, full: bool = False
+    pid: str, call_id: uuid.UUID, auditor: object, *, full: bool = False,
+    transcript: Transcript = _TRANSCRIPT,
 ) -> None:
     storage = FakeStorage()
-    storage.transcripts[transcript_key(call_id)] = _TRANSCRIPT
+    storage.transcripts[transcript_key(call_id)] = transcript
     job = JobView(
         id=uuid.uuid4(), call_id=call_id, portfolio_id=uuid.UUID(pid),
         transcript_id="t-1", audio_uri="x", transcript_uri="stored",
@@ -509,6 +515,45 @@ async def test_an_item_the_ai_is_unsure_about_is_flagged_for_a_human(
     detail = (await client.get(f"/portfolios/{pid}/calls/{call_id}/audit", headers=admin)).json()
     assert detail["needs_review"] is False
     assert not any(i["needs_review"] for i in detail["items"])
+
+
+async def test_evidence_is_pinned_to_its_stretch_of_the_recording(
+    client: AsyncClient,
+) -> None:
+    admin = await _login(client, "admin@example.com", as_admin=True)
+    pid = await _portfolio(client, admin)
+    await _create(client, pid, admin)
+    call_id = await _seed_call(pid)
+    transcript = Transcript(
+        transcript_id="t-1", duration_sec=40.0, text="", utterances=[
+            Utterance(speaker="A", start_sec=0.0, end_sec=4.0, text="Hello, recorded line."),
+            Utterance(speaker="B", start_sec=4.5, end_sec=9.0, text="I cannot afford it."),
+            Utterance(speaker="A", start_sec=9.5, end_sec=21.0, text="Okay, bye then."),
+            Utterance(speaker="B", start_sec=21.5, end_sec=24.0, text="Bye."),
+        ],
+    )
+    auditor = _FixedAuditor(
+        {"Q1": "YES", "Q2": "NO", "Q3": "YES"},
+        evidence={
+            "Q1": ("Hello, recorded line.", [1, 1]),
+            "Q2": ("Okay, bye then.", [1, 1]),  # cited one line off: corrected to line 3
+            "Q3": ("I will call you back tomorrow", [4, 4]),  # not in the transcript
+        },
+        reviews={"Q3": "Mostly talked over."},
+        objection_lines=[2, 3],
+    )
+    await _run(pid, call_id, auditor, transcript=transcript)
+
+    detail = (await client.get(f"/portfolios/{pid}/calls/{call_id}/audit", headers=admin)).json()
+    clips = [
+        (i["evidence_offset_sec"], i["evidence_end_sec"], i["quote_verified"])
+        for i in detail["items"]
+    ]
+    assert clips == [
+        (0.0, 4.0, True), (9.5, 21.0, True), (21.5, 24.0, False), (None, None, None)
+    ]
+    objection = detail["objections"][0]
+    assert (objection["start_sec"], objection["end_sec"]) == (4.5, 21.0)
 
 
 async def test_unknown_refs_and_outcomes_from_the_model_never_cost_marks(

@@ -254,6 +254,9 @@ class ObjectionRowOut(BaseModel):
     agent_did: str = ""
     missing: str = ""
     rebuttal: str = ""
+    # Where in the recording it was raised and answered (None on older audits).
+    start_sec: float | None = None
+    end_sec: float | None = None
 
 
 class AuditItemOut(BaseModel):
@@ -269,6 +272,8 @@ class AuditItemOut(BaseModel):
     possible: float
     evidence_quote: str | None = None
     evidence_offset_sec: float | None = None
+    evidence_end_sec: float | None = None
+    quote_verified: bool | None = None  # False: not word for word in the transcript
     reason: str | None = None
     # The evidence stayed genuinely unclear: the outcome stands, a person should
     # confirm it. review_reason says what is unclear.
@@ -286,6 +291,8 @@ class AuditMetricOut(BaseModel):
     reason: str | None = None  # one sentence on what happened on this call
     evidence_quote: str | None = None
     evidence_offset_sec: float | None = None
+    evidence_end_sec: float | None = None
+    quote_verified: bool | None = None
 
 
 class AuditDetailOut(AuditRowOut):

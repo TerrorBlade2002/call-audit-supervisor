@@ -728,7 +728,12 @@ class CallAuditItem(Base):
     # Points this item contributed to the denominator (0 when NA / non-auditable).
     possible: Mapped[float] = mapped_column(Float, nullable=False, default=0)
     evidence_quote: Mapped[str | None] = mapped_column(Text)
+    # Where the evidence starts and ends in the recording, from the transcript's timings for
+    # the lines the AI cited (an end is None on audits made before line citations).
     evidence_offset_sec: Mapped[float | None] = mapped_column(Float)
+    evidence_end_sec: Mapped[float | None] = mapped_column(Float)
+    # Whether the quote was found in the transcript (None: no quote, or nothing to check).
+    quote_verified: Mapped[bool | None] = mapped_column(Boolean)
     reason: Mapped[str | None] = mapped_column(Text)  # the model's short justification
     # Tracked metrics only, and only when the outcome is NO: which of the metric's reasons
     # applied ("Other" when none fitted). This is the column insights group by.

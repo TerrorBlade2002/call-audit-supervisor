@@ -504,6 +504,9 @@ export interface AuditObjection {
   agent_did: string;
   missing: string;
   rebuttal: string;
+  /** Where in the recording it was raised and answered (null on older audits). */
+  start_sec?: number | null;
+  end_sec?: number | null;
 }
 export interface AuditItem {
   id: string;
@@ -518,7 +521,11 @@ export interface AuditItem {
   awarded: number;
   possible: number;
   evidence_quote: string | null;
+  /** Where the evidence starts and ends in the recording (end is null on older audits). */
   evidence_offset_sec: number | null;
+  evidence_end_sec?: number | null;
+  /** false = the quote is not word for word in the transcript. */
+  quote_verified?: boolean | null;
   reason: string | null;
   /** The AI couldn't reach a confident outcome: a person should confirm it. */
   needs_review?: boolean;
@@ -533,6 +540,8 @@ export interface AuditMetric {
   reason: string | null;
   evidence_quote: string | null;
   evidence_offset_sec: number | null;
+  evidence_end_sec?: number | null;
+  quote_verified?: boolean | null;
 }
 export interface AuditDetail extends AuditRow {
   /** What on the call decided its call type. */

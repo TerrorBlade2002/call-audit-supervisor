@@ -822,6 +822,8 @@ async def audit_detail(
             "possible": ai.possible,
             "evidence_quote": ai.evidence_quote,
             "evidence_offset_sec": ai.evidence_offset_sec,
+            "evidence_end_sec": ai.evidence_end_sec,
+            "quote_verified": ai.quote_verified,
             "reason": ai.reason,
             "needs_review": ai.needs_review,
             "review_reason": ai.review_reason,
@@ -838,6 +840,8 @@ async def audit_detail(
             "reason": ai.reason,
             "evidence_quote": ai.evidence_quote,
             "evidence_offset_sec": ai.evidence_offset_sec,
+            "evidence_end_sec": ai.evidence_end_sec,
+            "quote_verified": ai.quote_verified,
         }
         for ai, si in item_rows
         if si.kind == METRIC
