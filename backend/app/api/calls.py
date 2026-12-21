@@ -20,14 +20,15 @@ from app.audit import record_audit
 from app.authz import AuthContext, authorize
 from app.config import settings
 from app.db import get_session
-from app.judge.options import ProcessingOption
+from app.judge.options import RETIRED_OPTION_LABELS, UPLOAD_OPTIONS, ProcessingOption
 from app.models import Agent, Call, CallAudit, Job, JobState, Report
 from app.notifier import PgNotifier
 from app.orchestration import queue
 from app.pagination import Page, set_page_headers
-from app.processing import public_text
+from app.processing import get_processing_settings, public_text
 from app.rbac import Action
 from app.schemas import CallOut, CallRegisterRequest, CallRegisterResponse, UploadQuotaOut
+from app.scorecards.service import get_in_use
 from app.storage import build_storage
 
 router = APIRouter(tags=["calls"])
@@ -69,6 +70,49 @@ async def _inflight_count(session: AsyncSession, pid: uuid.UUID) -> int:
             .where(Job.portfolio_id == pid, Job.state.notin_(_TERMINAL_STATES))
         )
     ) or 0
+
+
+async def parse_upload_option(
+    session: AsyncSession, pid: uuid.UUID, raw: str | None
+) -> ProcessingOption:
+    """The processing option of a new upload, refused (before any bytes are stored) when it
+    cannot be used: unknown, retired, or missing what it needs. No option = Quick QA audit.
+
+    A browser tab opened before the retired options left the upload screen keeps offering
+    them until it is reloaded, so it is refused here with a message saying to reload."""
+    try:
+        option = ProcessingOption(raw) if raw else ProcessingOption.QUICK_AUDIT
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"invalid option: {raw}"
+        ) from exc
+    if option not in UPLOAD_OPTIONS:
+        label = RETIRED_OPTION_LABELS.get(option, option.value)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"'{label}' is no longer offered for new uploads. Reload this page "
+            "(Ctrl+F5) and upload again: Quick QA audit gives the score, feedback and "
+            "checklist answers in one AI pass.",
+        )
+    # A QUICK_AUDIT call with no scorecard to score against could only fail later, after the
+    # recording was uploaded and transcribed.
+    if option is ProcessingOption.QUICK_AUDIT and await get_in_use(session, pid) is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No QA scorecard is switched on for this process. Create one (or switch "
+            "one on) in the Scorecard builder first.",
+        )
+    # Same for a transcript-only upload on a process that makes no transcript.
+    if option is ProcessingOption.RAW_ONLY and not (
+        await get_processing_settings(session, pid)
+    ).transcribes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This process is set to make no transcript, so 'Raw transcript only' has "
+            "nothing to produce. Choose another option, or switch transcription on in the "
+            "process settings.",
+        )
+    return option
 
 
 async def assert_inflight_quota(session: AsyncSession, pid: uuid.UUID, incoming: int) -> None:
@@ -125,6 +169,7 @@ async def register_calls(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"key outside agent scope: {item.key}",
             )
+    option = await parse_upload_option(session, pid, body.option)
     await assert_inflight_quota(session, pid, len(body.items))
 
     return await register_keys(
@@ -133,6 +178,7 @@ async def register_calls(
         aid=aid,
         keys=[(item.key, item.duration_sec, _clean_filename(item.filename)) for item in body.items],
         uploaded_by=ctx.user.id,
+        option=option,
         batch_id=body.batch_id,
     )
 
@@ -159,7 +205,7 @@ async def register_keys(
     aid: uuid.UUID,
     keys: list[UploadedKey],
     uploaded_by: uuid.UUID,
-    option: ProcessingOption = ProcessingOption.FULL,
+    option: ProcessingOption,
     checklist_id: uuid.UUID | None = None,
     kb_doc_ids: list[uuid.UUID] | None = None,
     batch_id: uuid.UUID | None = None,

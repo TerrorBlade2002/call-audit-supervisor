@@ -90,7 +90,8 @@ async def test_registered_call_keeps_the_original_filename(client: AsyncClient) 
             "items": [
                 {"key": f"{pid}/{aid}/abc.mp3", "filename": "uploads/AGT-1042 call.mp3"},
                 {"key": f"{pid}/{aid}/def.mp3"},  # older client: no name sent
-            ]
+            ],
+            "option": "RAW_ONLY",
         },
         headers=_auth(admin),
     )
@@ -114,7 +115,10 @@ async def test_separate_registrations_can_share_one_batch(client: AsyncClient) -
     pid, aid = await _portfolio_and_agent(client, admin)
 
     async def register(key: str, batch: str | None) -> dict[str, object]:
-        items: dict[str, object] = {"items": [{"key": f"{pid}/{aid}/{key}", "filename": key}]}
+        items: dict[str, object] = {
+            "items": [{"key": f"{pid}/{aid}/{key}", "filename": key}],
+            "option": "RAW_ONLY",
+        }
         if batch is not None:
             items["batch_id"] = batch
         resp = await client.post(

@@ -17,16 +17,19 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, s
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.calls import UploadedKey, _clean_filename, assert_inflight_quota, register_keys
+from app.api.calls import (
+    UploadedKey,
+    _clean_filename,
+    assert_inflight_quota,
+    parse_upload_option,
+    register_keys,
+)
 from app.authz import AuthContext, authorize
 from app.config import settings
 from app.db import get_session
-from app.judge.options import ProcessingOption
 from app.models import Agent
-from app.processing import get_processing_settings
 from app.rbac import Action
 from app.schemas import CallRegisterResponse, PresignItem, PresignRequest, PresignResponse
-from app.scorecards.service import get_in_use
 from app.storage import build_s3_client, build_storage, presign_put, recording_key
 
 router = APIRouter(tags=["uploads"])
@@ -47,15 +50,6 @@ async def _require_agent(session: AsyncSession, pid: uuid.UUID, aid: uuid.UUID) 
     if agent is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="agent not found")
     return agent
-
-
-def _parse_option(raw: str) -> ProcessingOption:
-    try:
-        return ProcessingOption(raw)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"invalid option: {raw}"
-        ) from exc
 
 
 def _parse_uuid(raw: str | None, what: str = "checklist id") -> uuid.UUID | None:
@@ -124,7 +118,7 @@ async def upload_recordings(
     ctx: Annotated[AuthContext, Depends(authorize(Action.RECORDING_UPLOAD))],
     session: Annotated[AsyncSession, Depends(get_session)],
     files: Annotated[list[UploadFile], File()],
-    option: Annotated[str, Form()] = "FULL",
+    option: Annotated[str | None, Form()] = None,
     checklist_id: Annotated[str | None, Form()] = None,
     kb_doc_ids: Annotated[str | None, Form()] = None,
     batch_id: Annotated[str | None, Form()] = None,
@@ -139,27 +133,8 @@ async def upload_recordings(
     await _require_agent(session, pid, aid)
     if not files:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="no files")
-    parsed_option = _parse_option(option)
-    # Refuse before any bytes are stored: a QUICK_AUDIT call with no scorecard to score
-    # against could only fail later, after the recording was uploaded and transcribed.
-    if parsed_option is ProcessingOption.QUICK_AUDIT and (
-        await get_in_use(session, pid) is None
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="No QA scorecard is switched on for this process. Create one (or switch "
-            "one on) in the Scorecard builder first.",
-        )
-    # Same for a transcript-only upload on a process that makes no transcript.
-    if parsed_option is ProcessingOption.RAW_ONLY and not (
-        await get_processing_settings(session, pid)
-    ).transcribes:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="This process is set to make no transcript, so 'Raw transcript only' has "
-            "nothing to produce. Choose another option, or switch transcription on in the "
-            "process settings.",
-        )
+    # Refused before any bytes are stored (retired option, or missing what it needs).
+    parsed_option = await parse_upload_option(session, pid, option)
     if len(files) > MAX_UPLOAD_FILES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

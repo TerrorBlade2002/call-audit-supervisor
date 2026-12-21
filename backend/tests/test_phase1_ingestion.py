@@ -74,7 +74,7 @@ async def test_register_creates_calls_and_enqueues_jobs(client: AsyncClient) -> 
     keys = [f"{pid}/{aid}/file1.mp3", f"{pid}/{aid}/file2.mp3"]
     resp = await client.post(
         f"/portfolios/{pid}/agents/{aid}/calls",
-        json={"items": [{"key": k} for k in keys]},
+        json={"items": [{"key": k} for k in keys], "option": "RAW_ONLY"},
         headers=_auth(admin),
     )
     assert resp.status_code == 201, resp.text

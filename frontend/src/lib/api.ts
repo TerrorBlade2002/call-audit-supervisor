@@ -897,7 +897,7 @@ export const api = {
       opts?.onProgress?.(i, files.length, f.name);
       const form = new FormData();
       form.append("files", f, f.name);
-      form.append("option", opts?.option ?? "FULL");
+      form.append("option", opts?.option ?? "QUICK_AUDIT");
       if (opts?.checklistId) form.append("checklist_id", opts.checklistId);
       if (opts?.kbDocIds && opts.kbDocIds.length)
         form.append("kb_doc_ids", opts.kbDocIds.join(","));

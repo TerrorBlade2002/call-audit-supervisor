@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import uuid
 import zipfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -264,6 +265,11 @@ async def _portfolio_with_docs(storage: FakeStorage) -> tuple[uuid.UUID, list[uu
             Document(portfolio_id=p.id, r2_uri=f"{p.id}/c.docx", filename="Missing.docx",
                      sha256=sha256_hex(b"missing")),
         ]
+        # One transaction gives every row the same created_at, which would leave their order
+        # to the random ids. Space them out so the order is the upload order, as in real use.
+        start = datetime(2026, 1, 1, tzinfo=UTC)
+        for i, d in enumerate(docs):
+            d.created_at = start + timedelta(minutes=i)
         s.add_all(docs)
         await s.flush()
         ids = [d.id for d in docs]

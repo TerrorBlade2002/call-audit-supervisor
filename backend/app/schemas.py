@@ -166,6 +166,8 @@ class CallRegisterRequest(BaseModel):
     # one request per file (a combined body exceeds the CDN's request limit), so the first
     # request creates the batch and the rest pass its id here to stay grouped.
     batch_id: uuid.UUID | None = None
+    # The processing option, as on the upload proxy. None = Quick QA audit.
+    option: str | None = None
 
 
 class CallOut(ORMModel):

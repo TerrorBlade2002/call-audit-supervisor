@@ -35,6 +35,20 @@ class ProcessingOption(enum.StrEnum):
     QUICK_AUDIT = "QUICK_AUDIT"  # E — short audit (scorecard + quick feedback) + raw
 
 
+# What a NEW upload may choose. The other options are retired: they make two or three AI
+# requests per call where QUICK_AUDIT makes one. Their pipelines stay so that calls already
+# processed that way keep opening. To offer one again, add it here AND to the upload
+# screen's list (frontend/src/components/UploadDialog.tsx).
+UPLOAD_OPTIONS: frozenset[ProcessingOption] = frozenset(
+    {ProcessingOption.QUICK_AUDIT, ProcessingOption.RAW_ONLY}
+)
+RETIRED_OPTION_LABELS: dict[ProcessingOption, str] = {
+    ProcessingOption.FULL: "All reports",
+    ProcessingOption.FEEDBACK_IDEAL: "Feedback + ideal",
+    ProcessingOption.CHECKLIST_ONLY: "Checklist only",
+}
+
+
 def needs_judge(opt: ProcessingOption) -> bool:
     """False only for RAW_ONLY — that call completes straight after STT, no LLM, no report."""
     return opt is not ProcessingOption.RAW_ONLY
