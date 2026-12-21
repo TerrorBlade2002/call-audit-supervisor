@@ -100,14 +100,22 @@ def record_gemini(
     thinking: str | None = None,
     backend: str | None = None,
     regional: bool | None = None,
+    client: Any = None,
 ) -> UsageEvent | None:
     """Cost one Gemini response from its ``usage_metadata``. None when it reports none.
 
-    ``backend`` / ``regional`` default to the configured Gemini service: a regional Vertex
-    endpoint costs 10% more than the global one."""
+    ``backend`` / ``regional`` come from the ``client`` that made the request (a regional
+    Vertex endpoint costs 10% more than the global one), else the configured service."""
     usage = getattr(response, "usage_metadata", None)
     if usage is None:
         return None
+    api = getattr(client, "_api_client", None)
+    if api is not None:
+        vertex = bool(getattr(api, "vertexai", False))
+        if backend is None:
+            backend = "vertex" if vertex else "developer"
+        if regional is None:
+            regional = vertex and str(getattr(api, "location", "") or "global") != "global"
     if backend is None or regional is None:
         from app.config import get_settings
 

@@ -344,11 +344,11 @@ def test_the_client_targets_the_configured_service(monkeypatch: pytest.MonkeyPat
 def test_on_vertex_recordings_go_inline(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.worker import main as worker_main
 
-    monkeypatch.setattr(worker_main, "settings", _settings(
-        GEMINI_BACKEND="vertex", GOOGLE_CLOUD_PROJECT="p", GEMINI_USE_FILES_API="true"))
-    assert worker_main._build_audio_uploader(object()) is None
+    # Decided by the client in use (the AI provider an admin chose), not the environment.
     monkeypatch.setattr(worker_main, "settings", _settings(
         GEMINI_API_KEY="k", GEMINI_USE_FILES_API="true"))
+    vertex = SimpleNamespace(_api_client=SimpleNamespace(vertexai=True))
+    assert worker_main._build_audio_uploader(vertex) is None
     assert worker_main._build_audio_uploader(object()) is not None
 
 

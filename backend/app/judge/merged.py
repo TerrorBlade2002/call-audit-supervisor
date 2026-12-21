@@ -18,6 +18,7 @@ from app.judge.client import JudgeItem, _checklist_lines, transcript_block
 from app.judge.gemini import (
     AudioRef,
     KnowledgeBase,
+    cache_policy,
     kb_note,
     ordered_parts,
     response_schema_kwargs,
@@ -140,6 +141,7 @@ class GeminiMerged:
         # its extra fields survive into model_passes (extra='allow') for the report template.
         schema_kw = response_schema_kwargs(MergedOut, schema_override)
         config = types.GenerateContentConfig(
+            **cache_policy(self._client),
             system_instruction=_system(system_prompt),
             response_mime_type="application/json",
             temperature=0.0,
@@ -157,7 +159,7 @@ class GeminiMerged:
             except Exception as exc:  # noqa: BLE001 — translated to retry taxonomy
                 raise translate_genai_error(exc) from exc
             record_gemini(
-                resp, step="merged", model=model or self._model,
+                resp, step="merged", model=model or self._model, client=self._client,
                 thinking=thinking or self._thinking,
             )
             if not resp.text:

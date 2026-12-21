@@ -33,6 +33,7 @@ from app.judge.client import transcript_block
 from app.judge.gemini import (
     AudioRef,
     KnowledgeBase,
+    cache_policy,
     kb_note,
     ordered_parts,
     translate_genai_error,
@@ -405,6 +406,7 @@ class GeminiQuickAuditor:
         static, call_text = self._prompt(transcript, items, kb, process_brief, call_types)
         parts = ordered_parts(kb=kb, static_text=static, audio=audio, call_text=call_text)
         config = types.GenerateContentConfig(
+            **cache_policy(self._client),
             system_instruction=_system(system_prompt),
             response_mime_type="application/json",
             temperature=0.0,
@@ -422,7 +424,7 @@ class GeminiQuickAuditor:
             except Exception as exc:  # noqa: BLE001 — translated to retry taxonomy
                 raise translate_genai_error(exc) from exc
             record_gemini(
-                resp, step="quick_audit", model=model or self._model,
+                resp, step="quick_audit", model=model or self._model, client=self._client,
                 thinking=thinking or self._thinking,
             )
             if not resp.text:

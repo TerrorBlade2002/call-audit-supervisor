@@ -36,6 +36,7 @@ _ACTION_LABEL = {
     "kb.upload": "added KB document(s)",
     "kb.register": "added KB document(s)",
     "kb.delete": "deleted a KB document",
+    "ai_provider.set": "switched the AI provider",
     "checklist.create": "created a checklist",
     "checklist.update": "edited the checklist",
     "report.save": "saved a report review",
@@ -53,6 +54,10 @@ def _describe(action: str, meta: dict[str, Any] | None) -> str:
         label = f"{label.replace('(s)', '')} ×{m['count']}"
     elif action == "kb.delete" and m.get("filename"):
         label = f"deleted KB document “{m['filename']}”"
+    elif action == "ai_provider.set" and m.get("backend"):
+        where = " (United States)" if m.get("location") == "us" else ""
+        name = "Vertex AI" if m["backend"] == "vertex" else "the Gemini API"
+        label = f"switched the AI provider to {name}{where}"
     elif action == "portfolio.create" and m.get("name"):
         label = f"created portfolio “{m['name']}”"
     return label

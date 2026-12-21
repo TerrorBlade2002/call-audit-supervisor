@@ -56,7 +56,10 @@ async def load_kb_docs(
     q = select(Document).where(Document.portfolio_id == portfolio_id)
     if doc_ids:
         q = q.where(Document.id.in_(doc_ids))
-    rows = (await session.scalars(q.order_by(Document.created_at))).all()
+    # Always the same order: documents uploaded together share a created_at, and a request
+    # that lists them in a different order no longer starts like the last one, so nothing
+    # can be read back from the cache.
+    rows = (await session.scalars(q.order_by(Document.created_at, Document.id))).all()
     return [
         KbDoc(
             id=d.id,

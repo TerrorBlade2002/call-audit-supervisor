@@ -8,6 +8,7 @@ concurrency is bounded by the per-provider limiter semaphores, not by how many w
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 import structlog
 
@@ -20,6 +21,9 @@ from app.orchestration.states import CLAIMABLE
 log = structlog.get_logger("worker.loop")
 
 _CLAIMABLE_VALUES = [s.value for s in CLAIMABLE]
+
+# Gives the engine dependencies for the AI provider in effect (see app.worker.main).
+PickDeps = Callable[[], Awaitable[EngineDeps]]
 
 
 async def claim_batch(deps: EngineDeps, worker_id: str) -> list[queue.ClaimedJob]:
@@ -38,20 +42,26 @@ async def _process(job: queue.ClaimedJob, deps: EngineDeps) -> None:
         await process_one(session, job, deps)
 
 
-async def tick(deps: EngineDeps, worker_id: str) -> int:
-    """One claim→process cycle. Returns the number of jobs processed."""
+async def tick(deps: EngineDeps, worker_id: str, pick: PickDeps | None = None) -> int:
+    """One claim→process cycle. Returns the number of jobs processed.
+
+    ``pick`` gives the dependencies for the AI provider in effect (Admin → AI provider); the
+    whole batch runs on it, so each job step uses one service from start to end."""
     jobs = await claim_batch(deps, worker_id)
     if jobs:
-        await asyncio.gather(*(_process(job, deps) for job in jobs))
+        active = await pick() if pick is not None else deps
+        await asyncio.gather(*(_process(job, active) for job in jobs))
     return len(jobs)
 
 
-async def run_loop(deps: EngineDeps, worker_id: str, stop: asyncio.Event) -> None:
+async def run_loop(
+    deps: EngineDeps, worker_id: str, stop: asyncio.Event, pick: PickDeps | None = None
+) -> None:
     """Continuously claim and process until ``stop`` is set."""
     poll = deps.settings.worker.poll_interval_seconds
     while not stop.is_set():
         try:
-            processed = await tick(deps, worker_id)
+            processed = await tick(deps, worker_id, pick)
         except Exception:  # noqa: BLE001 — loop must survive a bad cycle
             log.exception("worker.tick_failed")
             processed = 0

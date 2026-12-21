@@ -15,13 +15,14 @@ import httpx
 import structlog
 
 from app.config import settings
+from app.judge import provider
 from app.judge.client import GeminiJudge, JudgeClient, StubJudge
-from app.judge.gemini import AudioUploader, GeminiFileUploader, build_gemini_client
+from app.judge.gemini import AudioUploader, GeminiFileUploader, is_vertex_client
 from app.judge.merged import GeminiMerged, MergedGenerator, StubMerged
 from app.judge.narrative import GeminiNarrative, NarrativeGenerator, StubNarrative
 from app.judge.quick_audit import GeminiQuickAuditor, QuickAuditor, StubQuickAuditor
 from app.judge.subjective import GeminiSubjective, StubSubjective, SubjectiveGenerator
-from app.notifier import PgNotifier
+from app.notifier import PgNotifier, StatusNotifier
 from app.orchestration.engine import EngineDeps, default_make_daily_cap
 from app.orchestration.stubs import StubStt
 from app.ratelimit import build_limiters
@@ -86,7 +87,7 @@ def _build_judge(gclient: object) -> JudgeClient:
     if gclient is None:
         log.warning("worker.judge_stub", reason="Gemini is not configured")
         return StubJudge()
-    # Multimodal SDK judge (audio + transcript + thinking) on the Developer API.
+    # Multimodal SDK judge (audio + transcript + thinking).
     return GeminiJudge(
         client=gclient, model=settings.gemini_model_primary, retry=settings.ratelimit
     )
@@ -126,7 +127,7 @@ def _build_quick_auditor(gclient: object) -> QuickAuditor:
 
 def _build_audio_uploader(gclient: object) -> AudioUploader | None:
     """Files API uploader when Gemini is real and the flag is on; None → inline bytes."""
-    if gclient is None or not settings.gemini_use_files_api or settings.uses_vertex:
+    if gclient is None or not settings.gemini_use_files_api or is_vertex_client(gclient):
         return None  # Vertex AI has no Files API: recordings and documents go inline
     return GeminiFileUploader(
         client=gclient,
@@ -136,18 +137,27 @@ def _build_audio_uploader(gclient: object) -> AudioUploader | None:
     )
 
 
-def build_deps(http: httpx.AsyncClient) -> EngineDeps:
-    """Assemble engine dependencies. Real Gemini/AssemblyAI when keys are set, else stubs."""
-    storage: StorageService = build_storage(settings)
-    gclient = build_gemini_client(settings) if settings.gemini_configured else None
+def build_deps(
+    http: httpx.AsyncClient, gclient: object | None = None, base: EngineDeps | None = None
+) -> EngineDeps:
+    """Assemble engine dependencies around one Gemini client (None → the AI stubs). With
+    ``base``, its storage, rate limits, transcription and notifier are shared, so every AI
+    provider draws on the same ones."""
+    if base is None:
+        storage: StorageService = build_storage(settings)
+        limiters = build_limiters(settings.ratelimit)
+        stt = _build_stt(http)
+        notifier: StatusNotifier = PgNotifier()
+    else:
+        storage, limiters, stt, notifier = base.storage, base.limiters, base.stt, base.notifier
     return EngineDeps(
         settings=settings,
-        limiters=build_limiters(settings.ratelimit),
+        limiters=limiters,
         make_daily_cap=default_make_daily_cap(settings),
-        stt=_build_stt(http),  # type: ignore[arg-type]
+        stt=stt,  # type: ignore[arg-type]
         judge=_build_judge(gclient),
         storage=storage,
-        notifier=PgNotifier(),
+        notifier=notifier,
         merged=_build_merged(gclient),
         subjective=_build_subjective(gclient),
         rewriter=_build_rewriter(gclient),
@@ -156,16 +166,46 @@ def build_deps(http: httpx.AsyncClient) -> EngineDeps:
     )
 
 
+class ProviderDeps:
+    """The engine dependencies for the AI provider in effect (Admin → AI provider): built
+    once per provider and reused, so a switch takes effect on the next claimed batch."""
+
+    def __init__(self, http: httpx.AsyncClient, base: EngineDeps) -> None:
+        self._http = http
+        self._base = base
+        self._source = provider.ProviderSource(settings)
+        self._by_provider: dict[provider.Provider, EngineDeps] = {}
+
+    async def current(self) -> EngineDeps:
+        chosen = await self._source.current()
+        if chosen is None:
+            return self._base  # no Gemini service configured: the stubs
+        deps = self._by_provider.get(chosen)
+        if deps is None:
+            gclient = provider.client_for(settings, chosen)
+            deps = self._by_provider[chosen] = build_deps(self._http, gclient, self._base)
+            log.info(
+                "worker.ai_provider_ready",
+                backend=chosen.backend,
+                location=chosen.location,
+                gemini_files_api=deps.audio_uploader is not None,
+            )
+        return deps
+
+
 async def run() -> None:
     worker_id = f"{socket.gethostname()}:{id(object())}"
     http = httpx.AsyncClient(timeout=30.0)
+    # The base holds what every AI provider shares (and runs the reconciler and retention);
+    # the AI steps use the provider in effect, picked per claimed batch.
     deps = build_deps(http)
+    providers = ProviderDeps(http, deps)
     log.info(
         "worker.start",
         env=settings.env,
         worker_id=worker_id,
         gemini_rpm=settings.ratelimit.gemini_rpm,
-        gemini_files_api=deps.audio_uploader is not None,
+        gemini_services=",".join(k for k, ok in provider.available(settings).items() if ok),
         aai_inflight=settings.ratelimit.aai_max_inflight,
         daily_cap=settings.ratelimit.daily_cap_per_portfolio,
     )
@@ -187,7 +227,7 @@ async def run() -> None:
 
     try:
         await asyncio.gather(
-            run_loop(deps, worker_id, stop),
+            run_loop(deps, worker_id, stop, providers.current),
             run_reconciler(deps, stop),
             run_retention(deps, stop),
         )

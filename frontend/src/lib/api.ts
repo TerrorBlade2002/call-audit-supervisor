@@ -429,6 +429,20 @@ export interface AuditRow {
   /** The AI flagged at least one item for a person to confirm. */
   needs_review?: boolean;
 }
+// Admin: which Gemini service runs the AI steps (Gemini API or Vertex AI, and where).
+export type AiBackend = "developer" | "vertex";
+export interface AiProviderState {
+  backend: AiBackend; // chosen (by an admin, else the server's default)
+  location: string;
+  in_use: { backend: AiBackend; location: string } | null; // differs when the chosen one has no key
+  chosen_by_admin: boolean;
+  updated_by: string | null;
+  updated_at: string | null;
+  available: Record<AiBackend, boolean>; // which services have a key on the server
+  vertex_project: string | null;
+  locations: string[];
+}
+
 export interface AiCosts {
   days: number;
   since: string | null;
@@ -1073,6 +1087,12 @@ export const api = {
 
   // AI cost dashboard (admin). days=0 = all time.
   getAiCosts: (days: number) => req<AiCosts>(`/admin/ai-costs?days=${days}`),
+  getAiProvider: () => req<AiProviderState>(`/admin/ai-provider`),
+  setAiProvider: (backend: AiBackend, location: string) =>
+    req<AiProviderState>(`/admin/ai-provider`, {
+      method: "PUT",
+      body: JSON.stringify({ backend, location }),
+    }),
   // Call lifecycle / observability (super admin).
   getLifecycle: (portfolio?: string) =>
     req<LifecycleEntry[]>(`/admin/lifecycle${portfolio ? `?portfolio=${portfolio}` : ""}`),

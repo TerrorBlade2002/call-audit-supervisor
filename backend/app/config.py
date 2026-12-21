@@ -13,7 +13,10 @@ See docs/RATE_LIMITS_AND_COST.md for the full derivation.
 
 from __future__ import annotations
 
+import base64
+import json
 from functools import lru_cache
+from typing import Any
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -148,9 +151,40 @@ class Settings(BaseSettings):
         return self.gemini_backend.strip().lower() == "vertex"
 
     @property
+    def developer_configured(self) -> bool:
+        """Whether the Gemini API (Google AI Studio) can be used: it has a key."""
+        return bool(self.gemini_api_key)
+
+    def service_account_info(self) -> dict[str, Any] | None:
+        """The service-account key in GOOGLE_SERVICE_ACCOUNT_JSON (its JSON or base64 of it);
+        None when it is empty or unreadable."""
+        raw = self.google_service_account_json.strip()
+        if not raw:
+            return None
+        try:
+            info = json.loads(raw if raw.startswith("{") else base64.b64decode(raw).decode())
+        except ValueError:  # bad base64, bad UTF-8 and bad JSON are all ValueErrors
+            return None
+        return info if isinstance(info, dict) else None
+
+    @property
+    def vertex_project(self) -> str:
+        """The Google Cloud project for Vertex AI: GOOGLE_CLOUD_PROJECT, else the project the
+        service-account key belongs to (so the key alone is enough)."""
+        if self.google_cloud_project.strip():
+            return self.google_cloud_project.strip()
+        info = self.service_account_info()
+        return str(info.get("project_id") or "") if info else ""
+
+    @property
+    def vertex_configured(self) -> bool:
+        """Whether Vertex AI can be used: there is a project (from the key or set directly)."""
+        return bool(self.vertex_project)
+
+    @property
     def gemini_configured(self) -> bool:
-        """Whether real Gemini calls can be made (else the stubs are used)."""
-        return bool(self.google_cloud_project) if self.uses_vertex else bool(self.gemini_api_key)
+        """Whether real Gemini calls can be made through either service (else the stubs)."""
+        return self.developer_configured or self.vertex_configured
 
     @property
     def vertex_regional(self) -> bool:
@@ -162,11 +196,13 @@ class Settings(BaseSettings):
     def pii_policies(self) -> list[str]:
         return parse_csv_setting(self.assemblyai_redact_pii_policies, DEFAULT_PII_POLICIES)
     gemini_api_key: str = Field(default="", alias="GEMINI_API_KEY")
-    # Which Gemini service is called: "developer" (Google AI Studio, GEMINI_API_KEY) or
+    # Which Gemini service is called until an admin chooses one in the app (Admin -> AI
+    # provider, see app.judge.provider): "developer" (Google AI Studio, GEMINI_API_KEY) or
     # "vertex" (Google Cloud Vertex AI, a service account). Same models and prompts, and the
     # same prices on the global endpoint. Vertex has no Files API, so recordings and
     # knowledge-base documents are sent inline with each request.
     gemini_backend: str = Field(default="developer", alias="GEMINI_BACKEND")
+    # Optional: by default the project is the one the service-account key belongs to.
     google_cloud_project: str = Field(default="", alias="GOOGLE_CLOUD_PROJECT")
     # "global" is the cheapest endpoint; a region (e.g. "europe-west4") keeps processing in
     # that region at 10% more.

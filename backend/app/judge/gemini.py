@@ -313,16 +313,42 @@ def _vertex_credentials(settings: Settings) -> Any:
     )
 
 
-def build_gemini_client(settings: Settings) -> genai.Client:
-    """The Gemini client for the configured backend. Constructed once per process."""
-    if settings.uses_vertex:
+def build_gemini_client(
+    settings: Settings, backend: str | None = None, location: str | None = None
+) -> genai.Client:
+    """A Gemini client for one service: ``backend`` "developer" or "vertex" (default: the
+    configured GEMINI_BACKEND) and, for Vertex AI, its ``location``. Build once and reuse:
+    app.judge.provider keeps one per service."""
+    backend = backend or ("vertex" if settings.uses_vertex else "developer")
+    if backend == "vertex":
         return genai.Client(
             vertexai=True,
-            project=settings.google_cloud_project,
-            location=settings.google_cloud_location or "global",
+            project=settings.vertex_project,
+            location=location or settings.google_cloud_location or "global",
             credentials=_vertex_credentials(settings),
         )
     return genai.Client(api_key=settings.gemini_api_key, vertexai=False)
+
+
+def is_vertex_client(client: Any) -> bool:
+    """Whether a Gemini client talks to Vertex AI (False for the Gemini API and test fakes)."""
+    return bool(getattr(getattr(client, "_api_client", None), "vertexai", False))
+
+
+def cache_policy(client: Any) -> dict[str, Any]:
+    """Extra ``GenerateContentConfig`` fields: requests do not write to Google's cache.
+
+    From 12 Jan 2027 every cache write costs 1.25x the input price on Gemini 4 models, and
+    an implicit write stores the whole request (all but its last ~2,000 tokens). A later
+    request reads it back at 5% only if it starts with that whole request. Measured on
+    2026-12-21 with real QA audits: on Vertex AI a call re-audited unchanged a few minutes
+    later read 95% of its request from the cache, but a different call of the same process
+    read nothing, because its recording differs straight after the shared start (knowledge
+    base, instructions, checklist). The Gemini API returned no cached tokens at all. So
+    writing would add about a quarter to the input cost of every call to save on almost
+    none; writes are off on both services. ``client`` is kept for a per-service rule."""
+    del client
+    return {"http_options": types.HttpOptions(extra_body={"cacheControl": {"mode": "OFF"}})}
 
 
 def strip_developer_unsupported_schema_keywords(schema: Any) -> Any:

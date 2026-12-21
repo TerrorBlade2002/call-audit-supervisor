@@ -96,6 +96,15 @@ def _no_external_api_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     exercise the real clients construct them explicitly with mock transports."""
     monkeypatch.setattr(settings, "gemini_api_key", "")
     monkeypatch.setattr(settings, "assemblyai_api_key", "")
+    # Vertex AI too: its project comes from the service-account key when one is in .env.
+    monkeypatch.setattr(settings, "google_service_account_json", "")
+    monkeypatch.setattr(settings, "google_cloud_project", "")
+    monkeypatch.setattr(settings, "gemini_backend", "developer")
+    # The provider in effect is cached per process; start every test without one.
+    from app.judge import provider
+
+    monkeypatch.setattr(provider, "_api_source", None)
+    monkeypatch.setattr(provider, "_clients", {})
 
 # DB-unavailable signals → skip. Deliberately NOT catching ProgrammingError etc., so a
 # genuine schema bug still fails the build (in CI, where Postgres is reachable).
@@ -115,7 +124,7 @@ _SEED_ROLES = (
 )
 # Truncating users + portfolios CASCADEs to all dependents (agents, calls, jobs, reports,
 # memberships, ...). Roles are kept — they're seed data.
-_MUTABLE_TABLES = "users, portfolios"
+_MUTABLE_TABLES = "users, portfolios, app_settings"
 
 
 async def _setup_schema(engine) -> None:

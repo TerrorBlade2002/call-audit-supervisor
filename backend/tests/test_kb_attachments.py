@@ -172,7 +172,10 @@ async def test_ai_read_check_refuses_and_warns(
             raise CheckUnavailable("rate limited")
         return None
 
-    monkeypatch.setattr(kb_api, "get_gemini_client", lambda: object())
+    async def _client() -> object:
+        return object()
+
+    monkeypatch.setattr(kb_api, "get_gemini_client", _client)
     monkeypatch.setattr(kb_api, "ai_read_check", fake_check)
     files = [
         ("files", ("blank.txt", b"BLANK", "text/plain")),

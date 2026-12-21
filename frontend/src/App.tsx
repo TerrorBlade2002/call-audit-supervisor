@@ -16,6 +16,7 @@ import { ServiceDown } from "./components/ServiceDown";
 import { ReportView } from "./components/ReportView";
 import { ActivityPanel } from "./components/ActivityPanel";
 import { AiCostsPanel } from "./components/AiCostsPanel";
+import { AiProviderPanel } from "./components/AiProviderPanel";
 import { ExportMenu } from "./components/ExportMenu";
 import { KbPanel } from "./components/KbPanel";
 import { LifecyclePanel } from "./components/LifecyclePanel";
@@ -141,11 +142,13 @@ export function App() {
   const scorecard = params.get("scorecard");
   const settingsView = params.get("settings");
   const costs = params.get("costs");
+  const providerView = params.get("provider");
 
   // Selection lives in the URL (§11), so panes deep-link and the back button works.
   const VIEWS = [
     "report", "checklist", "kb", "activity", "objections", "transcripts", "prompts", "summary",
     "lifecycle", "users", "dashboard", "insights", "audit", "scorecard", "settings", "costs",
+    "provider",
   ] as const;
   const select = (next: {
     pid?: string;
@@ -166,6 +169,7 @@ export function App() {
     scorecard?: string;
     settings?: string;
     costs?: string;
+    provider?: string;
   }) => {
     const p = new URLSearchParams(params);
     if ("pid" in next) {
@@ -199,7 +203,7 @@ export function App() {
   const inPanel =
     !!activity || !!lifecycle || !!promptsView || !!objections || !!transcripts || !!kb ||
     !!checklist || !!reportId || !!summary || !!users || !!auditCall || !!scorecard ||
-    !!settingsView || !!costs;
+    !!settingsView || !!costs || !!providerView;
   const showCrumb = !inPanel && !!pid;
   // The process-level tabs. Dashboard and Insights are supervisor tools (agents only see
   // the reports of calls they can open).
@@ -218,6 +222,8 @@ export function App() {
     if (activity) return <ActivityPanel onClose={() => select({ activity: undefined })} />;
     if (lifecycle) return <LifecyclePanel onClose={() => select({ lifecycle: undefined })} />;
     if (costs) return <AiCostsPanel onClose={() => select({ costs: undefined })} />;
+    if (providerView)
+      return <AiProviderPanel onClose={() => select({ provider: undefined })} />;
     if (promptsView) return <PromptBuilder onClose={() => select({ prompts: undefined })} />;
     if (users && pid)
       return (
@@ -398,6 +404,11 @@ export function App() {
                   label: "AI costs",
                   hint: "Transcription and AI cost per call, caching savings",
                   onClick: () => select({ costs: "1" }),
+                },
+                {
+                  label: "AI provider",
+                  hint: "Gemini API or Vertex AI, and where it runs",
+                  onClick: () => select({ provider: "1" }),
                 },
               ]}
             />

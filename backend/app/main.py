@@ -15,6 +15,7 @@ from sqlalchemy import text
 from app.api import dev_media
 from app.api.admin import router as admin_router
 from app.api.agents import router as agents_router
+from app.api.ai_provider import router as ai_provider_router
 from app.api.audits import router as audits_router
 from app.api.auth import router as auth_router
 from app.api.calls import router as calls_router
@@ -87,5 +88,6 @@ app.include_router(reports_router)
 app.include_router(verification_router)
 app.include_router(admin_router)
 app.include_router(costs_router)
+app.include_router(ai_provider_router)
 if dev_media.enabled(settings):
     app.include_router(dev_media.router)

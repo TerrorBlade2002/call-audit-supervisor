@@ -251,7 +251,7 @@ export function ProcessSettingsPage({
   );
 }
 
-function Section({
+export function Section({
   title,
   hint,
   children,
@@ -270,7 +270,7 @@ function Section({
   );
 }
 
-function Option({
+export function Option({
   name,
   choice,
   checked,

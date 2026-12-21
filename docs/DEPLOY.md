@@ -68,9 +68,9 @@ Either way, note the DB's connection details (Railway exposes `PGUSER`, `PGPASSW
    JWT_SECRET=<your strong secret>
    GEMINI_API_KEY=<...>                 # Developer API (the default GEMINI_BACKEND)
    GEMINI_MODEL_PRIMARY=gemini-helium
-   # For Vertex AI instead: GEMINI_BACKEND=vertex, GOOGLE_CLOUD_PROJECT=<project id>,
-   # GOOGLE_CLOUD_LOCATION=global, GOOGLE_SERVICE_ACCOUNT_JSON=<service account key, base64>
-   # (set on BOTH the API and the worker)
+   # Vertex AI as well: GOOGLE_SERVICE_ACCOUNT_JSON=<service account key, base64> on BOTH
+   # the API and the worker. Then an admin picks it under Admin -> AI provider (the app
+   # checks it answers before switching, and can switch back to the Gemini API any time).
    ASSEMBLYAI_API_KEY=<...>
    ASSEMBLYAI_WEBHOOK_SECRET=<random string>
    PUBLIC_BASE_URL=https://everest-api.up.railway.app   # set to THIS service's generated domain

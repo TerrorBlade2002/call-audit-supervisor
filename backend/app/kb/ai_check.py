@@ -22,6 +22,7 @@ from google.genai import types
 from pydantic import BaseModel, Field
 
 from app.costs.usage import record_gemini
+from app.judge.gemini import cache_policy, is_vertex_client
 
 CHECK_TIMEOUT_SECONDS = 150.0
 
@@ -58,14 +59,10 @@ async def ai_read_check(
         raise CheckUnavailable("the AI took too long to respond") from exc
 
 
-def _is_vertex(client: Any) -> bool:
-    return bool(getattr(getattr(client, "_api_client", None), "vertexai", False))
-
-
 async def _check(client: Any, model: str, data: bytes, mime_type: str) -> str | None:
     uploaded = None
     try:
-        if _is_vertex(client):
+        if is_vertex_client(client):
             # Vertex AI has no Files API: the document goes inline, as it does on every call.
             doc_part = types.Part.from_bytes(data=data, mime_type=mime_type)
         else:
@@ -91,12 +88,13 @@ async def _check(client: Any, model: str, data: bytes, mime_type: str) -> str | 
                 )
             ],
             config=types.GenerateContentConfig(
+                **cache_policy(client),
                 response_mime_type="application/json",
                 response_schema=ReadCheck,
                 temperature=0.0,
             ),
         )
-        record_gemini(resp, step="kb_check", model=model)
+        record_gemini(resp, step="kb_check", model=model, client=client)
         verdict = ReadCheck.model_validate_json(resp.text or "")
         if verdict.readable:
             return None

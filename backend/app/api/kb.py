@@ -24,7 +24,7 @@ from app.authz import AuthContext, authorize
 from app.config import settings
 from app.costs.usage import collect_usage, store_usage
 from app.db import get_session
-from app.judge.gemini import build_gemini_client
+from app.judge import provider
 from app.kb.ai_check import CheckUnavailable, ai_read_check
 from app.kb.attach import SEED_PREFIX
 from app.kb.extract import sha256_hex
@@ -39,15 +39,10 @@ from app.storage import build_storage, kb_key
 router = APIRouter(tags=["kb"])
 log = structlog.get_logger("kb")
 
-_gemini_client: Any = None
-
-
-def get_gemini_client() -> Any:
-    """The Gemini client for the upload read-check (None when no key is configured)."""
-    global _gemini_client
-    if _gemini_client is None and settings.gemini_configured:
-        _gemini_client = build_gemini_client(settings)
-    return _gemini_client
+async def get_gemini_client() -> Any:
+    """The Gemini client for the upload read-check, on the AI provider in effect (None when
+    no Gemini service is configured)."""
+    return await provider.current_client(settings)
 
 
 def document_out(doc: Document) -> DocumentOut:
@@ -77,7 +72,7 @@ async def upload_kb(
     """Server-side KB upload: check each file, then store and register the readable ones."""
     storage = build_storage(settings)
     model = (await get_processing_settings(session, pid)).ai_model
-    client = get_gemini_client() if settings.kb_ai_read_check else None
+    client = await get_gemini_client() if settings.kb_ai_read_check else None
     with collect_usage() as usage:
         added: list[Document] = []
         rejected: list[KbRejectedOut] = []

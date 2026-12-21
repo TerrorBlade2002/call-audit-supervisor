@@ -18,7 +18,7 @@ from app.authz import AuthContext, authorize
 from app.config import settings
 from app.costs.usage import collect_usage, store_usage
 from app.db import get_session
-from app.judge.gemini import build_gemini_client
+from app.judge import provider
 from app.judge.prompt_store import load_active_prompts
 from app.processing import get_processing_settings
 from app.rbac import Action
@@ -40,22 +40,25 @@ router = APIRouter(tags=["insights"])
 # How many of the most recent audits feed the objection / coaching panels.
 PANEL_MAX_CALLS = 1000
 
+# Set to replace the AI (tests); otherwise each question uses the AI provider in effect.
 _answerer: insights.InsightAnswerer | None = None
+# One answerer per Gemini client, so its cap on concurrent questions holds.
+_by_client: dict[int, insights.GeminiAnswerer] = {}
 
 
-def get_answerer() -> insights.InsightAnswerer:
-    """The answerer, built on first use (the API process otherwise never talks to Gemini)."""
-    global _answerer
-    if _answerer is None:
-        if settings.gemini_configured:
-            _answerer = insights.GeminiAnswerer(
-                client=build_gemini_client(settings),
-                model=settings.gemini_model_primary,
-                retry=settings.ratelimit,
-            )
-        else:
-            _answerer = insights.StubAnswerer()
-    return _answerer
+async def get_answerer() -> insights.InsightAnswerer:
+    """The answerer on the AI provider in effect (Admin → AI provider); stub without one."""
+    if _answerer is not None:
+        return _answerer
+    client = await provider.current_client(settings)
+    if client is None:
+        return insights.StubAnswerer()
+    answerer = _by_client.get(id(client))
+    if answerer is None:
+        answerer = _by_client[id(client)] = insights.GeminiAnswerer(
+            client=client, model=settings.gemini_model_primary, retry=settings.ratelimit
+        )
+    return answerer
 
 
 @router.get("/portfolios/{pid}/insights", response_model=InsightsOut)
@@ -141,7 +144,7 @@ async def ask(
     tracked = await queries.metrics_by_audit(session, audit_ids)
     calls = insights.build_digest(rows, lost, tracked)
     digest = f"{facts}\n\nCALLS (most recent first)\n\n{calls}"
-    answerer = get_answerer()
+    answerer = await get_answerer()
     system_prompt = (await load_active_prompts(session, pid)).get("insights")
     model = (await get_processing_settings(session, pid)).ai_model
     with collect_usage() as usage:

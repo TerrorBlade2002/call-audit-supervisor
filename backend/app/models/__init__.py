@@ -787,6 +787,23 @@ class AiUsage(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class AppSetting(Base):
+    """An organisation-wide setting an admin changes in the app: a key and a JSON value.
+
+    ``ai_provider``: ``{"backend": "developer" | "vertex", "location": "global" | "us"}``, the
+    Gemini service the AI requests go to (see app.judge.provider).
+    """
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    value: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(255))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 __all__ = [
     "Base",
     "JobState",
@@ -818,4 +835,5 @@ __all__ = [
     "CallAudit",
     "CallAuditItem",
     "AiUsage",
+    "AppSetting",
 ]
