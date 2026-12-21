@@ -148,7 +148,7 @@ async def ai_costs(
             )
         ).all()
     }
-    by_process = []
+    by_process: list[dict[str, Any]] = []
     for pid, n_calls, p_cost, p_saved, p_in, p_cached in by_process_rows:
         p_minutes = _f(minutes_by_process.get(pid)) / 60
         by_process.append(
